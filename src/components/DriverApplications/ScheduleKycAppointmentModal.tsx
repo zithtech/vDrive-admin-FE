@@ -20,6 +20,7 @@ import {
 import dayjs from "dayjs";
 import axiosIns from "../../api/axios";
 import type { Driver } from "../../store/slices/driverSlice";
+import { getMediaUrl } from "../DriverDetails/DriverDetails";
 
 const { TextArea } = Input;
 
@@ -169,7 +170,7 @@ export const ScheduleKycAppointmentModal: React.FC<ScheduleKycAppointmentModalPr
           <div className="flex items-center gap-3">
             <Avatar
               size={44}
-              src={driver.profile_pic_url}
+              src={getMediaUrl(driver.profile_pic_url || driver.profilePicUrl)}
               icon={<UserOutlined />}
               className="bg-blue-600 text-white font-bold"
             >

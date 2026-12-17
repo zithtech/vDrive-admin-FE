@@ -40,6 +40,7 @@ import { useUserAlert } from "./hooks/useUserAlert";
 import { useTripVerificationAlert } from "./hooks/useTripVerificationAlert";
 import SosMonitor from "./components/SosMonitor/SosMonitor";
 import VideoKycModal, { type KycSessionData } from "./components/VideoKycModal/VideoKycModal";
+import VideoKycCallBanner, { type IncomingKycCallItem } from "./components/VideoKycModal/VideoKycCallBanner";
 import { useTheme } from "./contexts/ThemeContext";
 import { hasModuleAccess, useHasPermission } from "./hooks/usePermission";
 import { MODULE_REGISTRY, buildModuleRoutes, TOP_LEVEL_GROUPS, getTopGroupByPath } from "./config/moduleRegistry";
@@ -126,6 +127,7 @@ const RootLayout: React.FC = () => {
   const [pendingVerificationsCount, setPendingVerificationsCount] = useState(0);
   const [videoKycModalOpen, setVideoKycModalOpen] = useState(false);
   const [activeKycSession, setActiveKycSession] = useState<KycSessionData | null>(null);
+  const [incomingKycCalls, setIncomingKycCalls] = useState<IncomingKycCallItem[]>([]);
 
   // These header badges poll permission-gated endpoints — only fetch them if the user
   // can actually read that data, otherwise the call 403s for no reason.
@@ -261,57 +263,45 @@ const RootLayout: React.FC = () => {
     socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: any) => {
       logger.info("📹 [Socket] Incoming Video KYC Request:", kycData);
       dispatch(fetchDrivers());
-      try {
-        const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
-        osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.15);
-        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.6);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.6);
-      } catch {
-        // Ignored if autoplay is blocked
+      if (kycData?.sessionId) {
+        setIncomingKycCalls((prev) => {
+          const nextItem: IncomingKycCallItem = {
+            ...kycData,
+            callDirection: "DRIVER_TO_ADMIN",
+            receivedAtMs: Date.now(),
+          };
+          const filtered = prev.filter((item) => item.sessionId !== kycData.sessionId);
+          return [nextItem, ...filtered];
+        });
       }
-
-      const driverName = `${kycData?.driver?.first_name || ""} ${kycData?.driver?.last_name || ""}`.trim() || "Driver";
-      const driverPhone = kycData?.driver?.phone_number || "";
-
-      notificationApi?.open({
-        message: "📹 Incoming Live Video KYC Request",
-        description: `${driverName} (${driverPhone}) is waiting for document verification call.`,
-        placement: "topRight",
-        duration: 0,
-        btn: (
-          <Button
-            type="primary"
-            size="small"
-            onClick={() => {
-              notificationApi?.destroy(`video_kyc_${kycData?.sessionId}`);
-              setActiveKycSession(kycData);
-              setVideoKycModalOpen(true);
-            }}
-          >
-            Review & Join Call
-          </Button>
-        ),
-        key: `video_kyc_${kycData?.sessionId}`,
-      });
     });
+
+    const removeIncomingCall = (sessionId?: string) => {
+      if (!sessionId) return;
+      setIncomingKycCalls((prev) => prev.filter((item) => item.sessionId !== sessionId));
+    };
 
     socket.on("ADMIN_VIDEO_KYC_CANCELLED", (data: any) => {
       dispatch(fetchDrivers());
-      notificationApi?.destroy(`video_kyc_${data?.sessionId}`);
-      notificationApi?.warning({
-        message: "Video KYC Cancelled",
-        description: "Driver cancelled the video verification request.",
-        placement: "topRight",
-        duration: 4,
-      });
+      removeIncomingCall(data?.sessionId);
+      if (data?.action !== "HANGUP" && data?.action !== "TIMEOUT") {
+        notificationApi?.warning({
+          message: "Video KYC Cancelled",
+          description: "Driver cancelled the video verification request.",
+          placement: "topRight",
+          duration: 4,
+        });
+      }
+    });
+
+    socket.on("VIDEO_KYC_CALL_ACCEPTED", (data: any) => {
+      removeIncomingCall(data?.sessionId);
+      dispatch(fetchDrivers());
+    });
+
+    socket.on("VIDEO_KYC_CALL_TIMEOUT", (data: any) => {
+      removeIncomingCall(data?.sessionId);
+      dispatch(fetchDrivers());
     });
 
     return () => {
@@ -323,6 +313,8 @@ const RootLayout: React.FC = () => {
       socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT");
       socket.off("ADMIN_NEW_VIDEO_KYC_REQUEST");
       socket.off("ADMIN_VIDEO_KYC_CANCELLED");
+      socket.off("VIDEO_KYC_CALL_ACCEPTED");
+      socket.off("VIDEO_KYC_CALL_TIMEOUT");
     };
   }, [socket]);
 
@@ -910,6 +902,29 @@ const RootLayout: React.FC = () => {
           {/* SOS Monitor — only for users who can access SOS (gated under drivers) */}
           {isAuthenticated && canReadDrivers && <SosMonitor />}
 
+          {/* Global Top Big Incoming / Active Video KYC Call Banner */}
+          {isAuthenticated && canReadDrivers && (
+            <VideoKycCallBanner
+              incomingCalls={incomingKycCalls}
+              activeSession={activeKycSession}
+              isModalOpen={videoKycModalOpen}
+              onAcceptIncoming={(call) => {
+                setIncomingKycCalls((prev) =>
+                  prev.filter((item) => item.sessionId !== call.sessionId)
+                );
+                setActiveKycSession({ ...call, callDirection: "DRIVER_TO_ADMIN" });
+                setVideoKycModalOpen(true);
+              }}
+              onDismissIncoming={(sessionId) => {
+                setIncomingKycCalls((prev) =>
+                  prev.filter((item) => item.sessionId !== sessionId)
+                );
+              }}
+              onOpenQueue={() => navigate("/driver-applications?view=video_kyc")}
+              onRestoreActiveCall={() => setVideoKycModalOpen(true)}
+            />
+          )}
+
           {/* Live Video KYC Verification Modal */}
           {isAuthenticated && videoKycModalOpen && activeKycSession && (
             <VideoKycModal
@@ -922,6 +937,10 @@ const RootLayout: React.FC = () => {
               onSessionComplete={() => {
                 setVideoKycModalOpen(false);
                 setActiveKycSession(null);
+                dispatch(fetchDrivers());
+              }}
+              onRequestSchedule={() => {
+                navigate("/driver-applications?view=video_kyc");
               }}
             />
           )}

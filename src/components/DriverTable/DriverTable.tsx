@@ -30,6 +30,8 @@ import {
 import DriverDetails, { getMediaUrl } from "../DriverDetails/DriverDetails";
 import { useGetHeight } from "../../utilities/customheightWidth";
 import { useHasPermission } from "../../hooks/usePermission";
+import { getSignupSourceBadge } from "../../utils/driverSource";
+import { getDriverVerificationSummary, type VerificationStageState } from "../../utils/driverOnboarding";
 
 interface DriverTableProps {
   data: Driver[];
@@ -238,36 +240,76 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange 
       },
     },
     {
-      title: "SOURCE / DOCS",
+      title: "SOURCE / VERIFICATION",
       key: "documents",
-      width: 160,
+      width: 260,
       render: (_, record) => {
-        const allDocs = ["profile_selfie", "aadhar_card", "pan_card", "driving_license"];
-        const submittedDocs = record.documents?.filter(d => allDocs.includes(d.document_type?.toLowerCase() === "aadhaar_card" ? "aadhar_card" : d.document_type?.toLowerCase() || "")) || [];
-        const verifiedCount = submittedDocs.filter(d => (d.license_status || (d as any).status) === "verified").length;
-        const isWebSignup = record.status === "pending_verification" && record.onboarding_status === "DOCS_SUBMITTED";
+        const sourceBadge = getSignupSourceBadge(record.signup_source);
+        const summary = getDriverVerificationSummary(record);
+
+        const pillStyles: Record<VerificationStageState, string> = {
+          verified:
+            "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20",
+          in_progress:
+            "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400 border-sky-200 dark:border-sky-500/20",
+          retest:
+            "bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-400 border-purple-200 dark:border-purple-500/20",
+          rejected:
+            "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400 border-rose-200 dark:border-rose-500/20",
+          pending:
+            "bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700",
+        };
 
         return (
           <div className="flex flex-col gap-1.5">
-            {isWebSignup && (
-              <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400 border border-indigo-100 dark:border-indigo-500/20 text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-sm w-fit">
-                🌐 Web Signup
-              </span>
-            )}
-            {record.onboarding_status === "VIDEO_KYC_WAITING" && (
-              <span className="inline-flex items-center gap-1 bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit animate-pulse">
-                📹 Video KYC Req
-              </span>
-            )}
-            {record.onboarding_status === "VIDEO_KYC_IN_PROGRESS" && (
-              <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit">
-                📞 KYC In Call
-              </span>
-            )}
-            <div className="inline-flex items-center gap-1.5 px-1 py-0.5">
-              <FileTextOutlined className="text-slate-400 text-[12px]" />
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {sourceBadge && (
+                <span className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-sm w-fit ${sourceBadge.badgeClassName}`}>
+                  {sourceBadge.label}
+                </span>
+              )}
+              {record.onboarding_status === "VIDEO_KYC_WAITING" && (
+                <span className="inline-flex items-center gap-1 bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit animate-pulse">
+                  📹 KYC Req
+                </span>
+              )}
+              {record.onboarding_status === "VIDEO_KYC_IN_PROGRESS" && (
+                <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit">
+                  📞 In Call
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 flex-nowrap whitespace-nowrap">
+              {summary.stages.map((stage) => (
+                <Tooltip
+                  key={stage.key}
+                  title={`${stage.title}: ${stage.label}${stage.detail ? ` (${stage.detail})` : ""}`}
+                >
+                  <span
+                    className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded border ${pillStyles[stage.state]}`}
+                  >
+                    <span>
+                      {stage.state === "verified"
+                        ? "✓"
+                        : stage.state === "rejected"
+                          ? "✕"
+                          : stage.state === "retest"
+                            ? "↻"
+                            : stage.state === "in_progress"
+                              ? "●"
+                              : "○"}
+                    </span>
+                    <span>{stage.shortTitle}</span>
+                  </span>
+                </Tooltip>
+              ))}
+            </div>
+
+            <div className="inline-flex items-center gap-1.5 px-0.5">
+              <FileTextOutlined className="text-slate-400 text-[11px]" />
               <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                {verifiedCount}/{allDocs.length} Verified
+                {summary.docsVerifiedCount}/{summary.docsTotalCount} Docs • {summary.overallLabel}
               </span>
             </div>
           </div>
@@ -553,7 +595,7 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange 
           showSorterTooltip={false}
           tableLayout="fixed"
           size="small"
-          scroll={{ y: Math.floor(tableHeight ? tableHeight : 0), x: 1200 }}
+          scroll={{ y: Math.floor(tableHeight ? tableHeight : 0), x: 1250 }}
           className="premium-table-flat"
           onRow={(record) => ({
             onClick: (event) => {

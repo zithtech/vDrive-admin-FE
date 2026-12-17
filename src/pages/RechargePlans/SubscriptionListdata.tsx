@@ -9,12 +9,10 @@ import {
   Eye,
   Mail,
   Phone,
-  BellRing,
 } from "lucide-react";
 import SubscriptionDrawer from "../../components/RechargePlan/SubscriptionDrawer";
 import axios from "../../api/axios";
-import { messageApi } from "../../utilities/antdStaticHolder";
-import { Select, Spin, Pagination } from "antd";
+import { Select, Pagination } from "antd";
 import { getMediaUrl } from "../../components/DriverDetails/DriverDetails";
 
 
@@ -41,10 +39,8 @@ const SubscriptionListdata: React.FC = () => {
   const [subStats, setSubStats] = useState<any>(null);
   const [isDriverHistoryOpen, setIsDriverHistoryOpen] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
-  const [notifyingSubscribers, setNotifyingSubscribers] = useState(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(15);
-
 
   useEffect(() => {
     fetchSubscriptionStats();
@@ -58,50 +54,6 @@ const SubscriptionListdata: React.FC = () => {
       setSubStats(res.data.data);
     } catch (err) {
       console.error("Failed to fetch subscription stats:", err);
-    }
-  };
-
-  const handleNotifyExpiring = async () => {
-    try {
-      setNotifyingSubscribers(true);
-      const url =
-        subscriptionTab === "ACTIVE"
-          ? "/api/recharge-plans/notify-expiring"
-          : "/api/recharge-plans/notify-all-expired";
-
-      const res = await axios.post(url);
-
-      const data = res.data.data;
-      if (data.sentCount > 0) {
-        const total = subscriptionTab === "ACTIVE" ? data.totalActive : data.totalExpired;
-        if (data.sentCount < total) {
-          messageApi.warning(
-            `Partially successful: Notified ${data.sentCount} out of ${total} ${subscriptionTab === "ACTIVE" ? "active" : "expired"} drivers. Some failed.`,
-          );
-        } else {
-          messageApi.success(
-            `Successfully notified all ${data.sentCount} ${subscriptionTab === "ACTIVE" ? "active" : "expired"} drivers!`,
-          );
-        }
-      } else if (
-        (subscriptionTab === "ACTIVE" && data.totalActive > 0) ||
-        (subscriptionTab === "EXPIRED" && data.totalExpired > 0)
-      ) {
-        messageApi.error(
-          `Found ${subscriptionTab === "ACTIVE" ? data.totalActive : data.totalExpired} drivers, but failed to send notifications. Notification service may be down.`,
-        );
-      } else {
-        messageApi.info(
-          `No ${subscriptionTab === "ACTIVE" ? "expiring" : "expired"} subscriptions found to notify.`,
-        );
-      }
-    } catch (err) {
-      console.error("Failed to send notifications:", err);
-      messageApi.error(
-        `Failed to send ${subscriptionTab === "ACTIVE" ? "expiry" : "expired"} notifications`,
-      );
-    } finally {
-      setNotifyingSubscribers(false);
     }
   };
 
@@ -537,23 +489,10 @@ const SubscriptionListdata: React.FC = () => {
             </div>
 
             <div className="bg-white dark:bg-[#0f172a] border border-gray-100 dark:border-slate-700 overflow-hidden rounded-none shadow-sm">
-              <div className="px-5 py-4 border-b border-gray-50 dark:border-slate-800 flex justify-end items-center bg-white dark:bg-[#0f172a]">
-                <button
-                  onClick={handleNotifyExpiring}
-                  disabled={notifyingSubscribers}
-                  className="flex items-center gap-2 px-4 h-[32px] rounded-lg text-[12px] font-bold bg-white dark:bg-[#0f172a] text-gray-700 dark:text-slate-300 border border-gray-200 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-800 transition-all active:scale-95 disabled:opacity-50"
-                >
-                  {notifyingSubscribers ? (
-                    <Spin size="small" />
-                  ) : (
-                    <BellRing size={14} className="text-gray-500" />
-                  )}
-                  <span>
-                    {notifyingSubscribers
-                      ? "Notifying..."
-                      : `Notify All ${subscriptionTab === "ACTIVE" ? "Active" : "Expired"}`}
-                  </span>
-                </button>
+              <div className="px-5 py-3 border-b border-gray-50 dark:border-slate-800 flex flex-wrap justify-between items-center gap-2 bg-amber-50/70 dark:bg-amber-950/20">
+                <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  Read-Only Historical Archive — Subscriptions &amp; expiry reminders have been replaced by the 10x Ride Wallet system.
+                </span>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">

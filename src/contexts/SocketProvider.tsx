@@ -51,7 +51,7 @@ export const SocketProvider: React.FC<SocketProviderProps> = ({ children }) => {
           setSocketId(id);
           axiosIns.defaults.headers.common["x-socket-id"] = id;
           // Join the admin room for global notifications
-          socketRef.current?.emit("joinAdminRoom");
+          socketRef.current?.emit("JOIN_ADMIN_ROOM");
         }
       });
 

@@ -15,6 +15,7 @@ import DriverStats from "../components/Drivers/DriverStats";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { fetchDrivers } from "../store/slices/driverSlice";
 import type { Driver, DriverStatus } from "../store/slices/driverSlice";
+import { isOnboardingCompleted } from "../utils/driverOnboarding";
 
 export interface Filters {
   search: string;
@@ -63,14 +64,8 @@ const Drivers = () => {
   useEffect(() => {
     let tempData = Array.isArray(DATA) ? [...DATA] : [];
 
-    // Exclude pending / awaiting approval drivers from this page
-    tempData = tempData.filter(
-      (d) =>
-        d.status !== "pending" &&
-        d.status !== "pending_verification" &&
-        d.onboarding_status !== "DOCS_SUBMITTED" &&
-        d.onboarding_status !== "DOCS_REJECTED",
-    );
+    // Show only drivers who have completed all verification stages (Docs + Video KYC + Driving Test)
+    tempData = tempData.filter((d) => isOnboardingCompleted(d));
 
     // Search by Name, System ID, or T2Drive ID
     if (filters.search) {
@@ -121,11 +116,7 @@ const Drivers = () => {
       allFleetDrivers: filteredData.filter((d) => d.status !== "rejected"),
       activeDrivers: filteredData.filter((d) => d.status === "active"),
       restrictedDrivers: filteredData.filter(
-        (d) =>
-          d.status !== "active" &&
-          d.status !== "pending" &&
-          d.onboarding_status !== "DOCS_SUBMITTED" &&
-          d.onboarding_status !== "DOCS_REJECTED",
+        (d) => d.status !== "active" && isOnboardingCompleted(d),
       ),
     };
   }, [filteredData]);

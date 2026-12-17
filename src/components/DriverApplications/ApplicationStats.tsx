@@ -5,13 +5,16 @@ import {
   FileExclamationOutlined,
   CloseCircleOutlined,
   VideoCameraOutlined,
+  CarOutlined,
 } from "@ant-design/icons";
 import type { Driver } from "../../store/slices/driverSlice";
+import { isVideoKycQueueDriver } from "../../utils/kycWaitTime";
+import { isDrivingTestStageDriver } from "../../utils/driverOnboarding";
 
 interface ApplicationStatsProps {
   drivers: Driver[];
   loading?: boolean;
-  onSelectView?: (view: "pending" | "video_kyc" | "doc_rejected" | "rejected") => void;
+  onSelectView?: (view: "pending" | "video_kyc" | "driving_test" | "doc_rejected" | "rejected") => void;
   activeView?: string;
 }
 
@@ -70,18 +73,15 @@ const StatCard = ({ title, value, icon, bgIcon, trend, bg, isPulsing, onClick, i
 };
 
 const ApplicationStats: React.FC<ApplicationStatsProps> = ({ drivers, onSelectView, activeView }) => {
-  const videoKycCount = drivers.filter(
-    (d) =>
-      d.onboarding_status === "VIDEO_KYC_WAITING" ||
-      d.onboarding_status === "VIDEO_KYC_IN_PROGRESS",
-  ).length;
+  const videoKycCount = drivers.filter((d) => isVideoKycQueueDriver(d)).length;
+  const drivingTestCount = drivers.filter((d) => isDrivingTestStageDriver(d)).length;
 
   const totalPending = drivers.filter(
     (d) =>
       d.status !== "rejected" &&
       d.onboarding_status !== "DOCS_REJECTED" &&
-      d.onboarding_status !== "VIDEO_KYC_WAITING" &&
-      d.onboarding_status !== "VIDEO_KYC_IN_PROGRESS",
+      !isVideoKycQueueDriver(d) &&
+      !isDrivingTestStageDriver(d),
   ).length;
 
   const docsRejected = drivers.filter(
@@ -92,14 +92,22 @@ const ApplicationStats: React.FC<ApplicationStatsProps> = ({ drivers, onSelectVi
   const total = drivers.length;
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
       <StatCard
         title="Total Applications"
         value={total}
         icon={<FileProtectOutlined className="text-blue-600 dark:text-blue-400 text-sm" />}
         bgIcon={<FileProtectOutlined className="text-blue-600 dark:text-blue-400" />}
-        trend="+5"
         bg="bg-blue-50 dark:bg-blue-500/10"
+      />
+      <StatCard
+        title="Pending Docs / KYC"
+        value={totalPending}
+        icon={<SafetyCertificateOutlined className="text-orange-500 text-sm" />}
+        bgIcon={<SafetyCertificateOutlined className="text-orange-500" />}
+        bg="bg-orange-50 dark:bg-orange-900/20"
+        onClick={() => onSelectView?.("pending")}
+        isActive={activeView === "pending"}
       />
       <StatCard
         title="Video KYC Queue"
@@ -112,13 +120,13 @@ const ApplicationStats: React.FC<ApplicationStatsProps> = ({ drivers, onSelectVi
         isActive={activeView === "video_kyc"}
       />
       <StatCard
-        title="Pending Auth"
-        value={totalPending}
-        icon={<SafetyCertificateOutlined className="text-orange-500 text-sm" />}
-        bgIcon={<SafetyCertificateOutlined className="text-orange-500" />}
-        bg="bg-orange-50 dark:bg-orange-900/20"
-        onClick={() => onSelectView?.("pending")}
-        isActive={activeView === "pending"}
+        title="Driving Test"
+        value={drivingTestCount}
+        icon={<CarOutlined className="text-indigo-500 text-sm" />}
+        bgIcon={<CarOutlined className="text-indigo-500" />}
+        bg="bg-indigo-50 dark:bg-indigo-900/20"
+        onClick={() => onSelectView?.("driving_test")}
+        isActive={activeView === "driving_test"}
       />
       <StatCard
         title="Docs Rejected"
