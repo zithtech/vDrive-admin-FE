@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, useNavigate } from "react-router-dom";
 import { IoMdRefresh } from "react-icons/io";
 import { ClipboardCheck } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
   CloseCircleOutlined,
   SearchOutlined,
   VideoCameraOutlined,
+  CarOutlined,
 } from "@ant-design/icons";
 import { Button, Select, DatePicker, Spin, Pagination, message } from "antd";
 import DriverTable from "../components/DriverTable/DriverTable";
@@ -20,6 +21,8 @@ import DriverApprovalModal from "../components/DriverApplications/DriverApproval
 import ApplicationStats from "../components/DriverApplications/ApplicationStats";
 import VideoKycQueueSection from "../components/DriverApplications/VideoKycQueueSection";
 import VideoKycModal, { type KycSessionData } from "../components/VideoKycModal/VideoKycModal";
+import { isVideoKycQueueDriver } from "../utils/kycWaitTime";
+import { isOnboardingCompleted, isDrivingTestStageDriver } from "../utils/driverOnboarding";
 
 export interface Filters {
   search: string;
@@ -31,20 +34,26 @@ export interface Filters {
 const STATUSES: DriverStatus[] = ["pending", "pending_verification"];
 
 const ONBOARDING_STATUSES = [
-  { value: "VIDEO_KYC_WAITING", label: "📹 Video KYC Waiting" },
-  { value: "VIDEO_KYC_IN_PROGRESS", label: "📞 Video KYC In Call" },
   { value: "PHONE_VERIFIED", label: "Phone Verified" },
   { value: "PROFILE_COMPLETED", label: "Profile Completed" },
   { value: "ADDRESS_COMPLETED", label: "Address Completed" },
   { value: "DOCS_SUBMITTED", label: "Docs Submitted" },
-  { value: "DOCUMENTS_APPROVED", label: "Documents Approved" },
+  { value: "DOCUMENTS_APPROVED", label: "Docs Approved (Awaiting KYC)" },
   { value: "DOCS_REJECTED", label: "Docs Rejected" },
+  { value: "VIDEO_KYC_WAITING", label: "📹 Video KYC Waiting" },
+  { value: "VIDEO_KYC_IN_PROGRESS", label: "📞 Video KYC In Call" },
+  { value: "VIDEO_KYC_SCHEDULED", label: "📅 Video KYC Scheduled" },
+  { value: "KYC_VERIFIED", label: "✅ KYC Verified (Awaiting Test)" },
+  { value: "DRIVING_TEST_IN_PROGRESS", label: "🚗 Driving Test In Progress" },
+  { value: "DRIVING_TEST_SUBMITTED", label: "📝 Driving Test Pending Review" },
+  { value: "DRIVING_TEST_RETEST_REQUIRED", label: "🔁 Driving Test Retest" },
 ];
 
-type ApplicationViewType = "pending" | "video_kyc" | "doc_rejected" | "rejected";
+type ApplicationViewType = "pending" | "video_kyc" | "driving_test" | "doc_rejected" | "rejected";
 
 const DriverApplications = () => {
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { drivers: DATA, loading, error } = useAppSelector((state) => state.drivers);
   const [filteredData, setFilteredData] = useState<Driver[]>([]);
@@ -66,6 +75,7 @@ const DriverApplications = () => {
   const [currentView, setCurrentView] = useState<ApplicationViewType>(() => {
     const viewParam = searchParams.get("view") || searchParams.get("tab");
     if (viewParam === "video_kyc" || viewParam === "video-kyc") return "video_kyc";
+    if (viewParam === "driving_test" || viewParam === "driving-test") return "driving_test";
     if (viewParam === "doc_rejected") return "doc_rejected";
     if (viewParam === "rejected") return "rejected";
     return "pending";
@@ -83,6 +93,8 @@ const DriverApplications = () => {
     const viewParam = searchParams.get("view") || searchParams.get("tab");
     if (viewParam === "video_kyc" || viewParam === "video-kyc") {
       setCurrentView("video_kyc");
+    } else if (viewParam === "driving_test" || viewParam === "driving-test") {
+      setCurrentView("driving_test");
     } else if (viewParam === "doc_rejected") {
       setCurrentView("doc_rejected");
     } else if (viewParam === "rejected") {
@@ -98,14 +110,8 @@ const DriverApplications = () => {
   useEffect(() => {
     let tempData = Array.isArray(DATA) ? [...DATA] : [];
 
-    // Filter ONLY pending & onboarding drivers for this page
-    tempData = tempData.filter(
-      (d) =>
-        d.status === "pending" ||
-        d.status === "pending_verification" ||
-        (d.onboarding_status &&
-          !["ONBOARDING_COMPLETED", "SUBSCRIPTION_ACTIVE", "ACTIVE"].includes(d.onboarding_status)),
-    );
+    // Keep all drivers in onboarding until every stage (including Driving Test) completes
+    tempData = tempData.filter((d) => !isOnboardingCompleted(d));
 
     // Search by Name, System ID, or T2Drive ID
     if (filters.search) {
@@ -147,31 +153,25 @@ const DriverApplications = () => {
   const {
     pendingApplications,
     videoKycApplications,
+    drivingTestApplications,
     docRejectedApplications,
     rejectedApplications,
     allTrackedApplications,
   } = useMemo(() => {
-    const allTracked = DATA.filter(
-      (d) =>
-        d.status === "pending" ||
-        d.status === "pending_verification" ||
-        (d.onboarding_status &&
-          !["ONBOARDING_COMPLETED", "SUBSCRIPTION_ACTIVE", "ACTIVE"].includes(d.onboarding_status)),
-    );
+    const allTracked = DATA.filter((d) => !isOnboardingCompleted(d));
 
     return {
       allTrackedApplications: allTracked,
-      videoKycApplications: filteredData.filter(
-        (d) =>
-          d.onboarding_status === "VIDEO_KYC_WAITING" ||
-          d.onboarding_status === "VIDEO_KYC_IN_PROGRESS",
+      videoKycApplications: filteredData.filter((d) => isVideoKycQueueDriver(d)),
+      drivingTestApplications: filteredData.filter(
+        (d) => !isVideoKycQueueDriver(d) && isDrivingTestStageDriver(d),
       ),
       pendingApplications: filteredData.filter(
         (d) =>
           d.status !== "rejected" &&
           d.onboarding_status !== "DOCS_REJECTED" &&
-          d.onboarding_status !== "VIDEO_KYC_WAITING" &&
-          d.onboarding_status !== "VIDEO_KYC_IN_PROGRESS",
+          !isVideoKycQueueDriver(d) &&
+          !isDrivingTestStageDriver(d),
       ),
       docRejectedApplications: filteredData.filter(
         (d) => d.status !== "rejected" && d.onboarding_status === "DOCS_REJECTED",
@@ -207,6 +207,10 @@ const DriverApplications = () => {
         driverId,
         channelName: data.channelName,
         token: data.token,
+        adminToken: data.adminToken || data.token,
+        adminUid: data.adminUid,
+        callDirection: "DRIVER_TO_ADMIN",
+        t2driver: driver.t2driver,
         driver: {
           id: driverId,
           first_name: driver.first_name || driver.full_name?.split(" ")[0] || "Driver",
@@ -356,7 +360,7 @@ const DriverApplications = () => {
                 <div className="flex flex-col gap-1">
                   <ViewItem
                     icon={<SafetyCertificateOutlined />}
-                    label="Pending Auth"
+                    label="Pending Docs / KYC"
                     count={pendingApplications.length}
                     isActive={currentView === "pending"}
                     onClick={() => handleViewChange("pending")}
@@ -383,6 +387,16 @@ const DriverApplications = () => {
                         ? "bg-cyan-500 text-white animate-pulse"
                         : "bg-cyan-100 dark:bg-cyan-900/50 text-cyan-600 dark:text-cyan-400"
                     }
+                  />
+                  <ViewItem
+                    icon={<CarOutlined />}
+                    label="Driving Test"
+                    count={drivingTestApplications.length}
+                    isActive={currentView === "driving_test"}
+                    onClick={() => handleViewChange("driving_test")}
+                    activeColorClass="text-indigo-500"
+                    bgActiveColorClass="bg-indigo-50/80 dark:bg-indigo-900/30"
+                    badgeColorClass="bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400"
                   />
                   <ViewItem
                     icon={<FileExclamationOutlined />}
@@ -518,6 +532,28 @@ const DriverApplications = () => {
                       extraClasses="border-none rounded-none !min-h-0"
                     />
                   )}
+                  {currentView === "driving_test" && (
+                    <div className="flex-1 flex flex-col min-h-0 gap-2">
+                      <div className="flex items-center justify-between gap-3 px-3 py-2 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/20 rounded-sm">
+                        <span className="text-xs font-medium text-indigo-800 dark:text-indigo-200">
+                          Drivers here have verified Documents & Video KYC and are awaiting Driving Assessment completion before moving to Drivers.
+                        </span>
+                        <Button
+                          type="primary"
+                          size="small"
+                          icon={<CarOutlined />}
+                          onClick={() => navigate("/driving-tests")}
+                        >
+                          Open Driving Assessments
+                        </Button>
+                      </div>
+                      <TableSection
+                        data={drivingTestApplications}
+                        flexClass="flex-1 min-h-0"
+                        extraClasses="border-none rounded-none !min-h-0"
+                      />
+                    </div>
+                  )}
                   {currentView === "doc_rejected" && (
                     <TableSection
                       data={docRejectedApplications}
@@ -542,9 +578,11 @@ const DriverApplications = () => {
                 const currentViewData =
                   currentView === "pending"
                     ? pendingApplications
-                    : currentView === "doc_rejected"
-                    ? docRejectedApplications
-                    : rejectedApplications;
+                    : currentView === "driving_test"
+                      ? drivingTestApplications
+                      : currentView === "doc_rejected"
+                        ? docRejectedApplications
+                        : rejectedApplications;
 
                 return (
                   <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">

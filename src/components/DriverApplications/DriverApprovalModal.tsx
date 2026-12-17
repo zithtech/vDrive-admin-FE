@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Modal,
   Button,
@@ -29,6 +30,7 @@ import dayjs from "dayjs";
 import { Loader2, Sparkles } from "lucide-react";
 import axiosIns from "../../api/axios";
 import VideoKycModal, { type KycSessionData } from "../VideoKycModal/VideoKycModal";
+import ScheduleKycAppointmentModal from "./ScheduleKycAppointmentModal";
 import { useAppDispatch } from "../../store/hooks";
 import {
   updateDriverStatus,
@@ -40,6 +42,10 @@ import {
 } from "../../store/slices/driverSlice";
 import type { Driver } from "../../store/slices/driverSlice";
 import { getMediaUrl } from "../DriverDetails/DriverDetails";
+import { getSignupSourceBadge } from "../../utils/driverSource";
+import { isVideoKycQueueDriver } from "../../utils/kycWaitTime";
+import { getDriverVerificationSummary } from "../../utils/driverOnboarding";
+import OnboardingStageStepper from "./OnboardingStageStepper";
 
 interface DriverApprovalModalProps {
   driver: Driver | null;
@@ -49,6 +55,7 @@ interface DriverApprovalModalProps {
 
 const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open, onClose }) => {
   const dispatch = useAppDispatch();
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [selectedDoc, setSelectedDoc] = useState<any>(null);
 
@@ -69,20 +76,31 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
   const [videoKycOpen, setVideoKycOpen] = useState(false);
   const [videoKycSession, setVideoKycSession] = useState<KycSessionData | null>(null);
   const [kycLoading, setKycLoading] = useState(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
 
   const handleStartVideoKyc = async () => {
     if (!driver) return;
     try {
       setKycLoading(true);
       const driverId = driver.driver_id || driver.id || "";
-      const res = await axiosIns.post(`/api/kyc/video/request/${driverId}`);
-      const data = res.data?.data || res.data;
+      const res = await axiosIns.post(`/api/kyc/video/request/${driverId}`, {
+        initiatedBy: "ADMIN",
+        callDirection: "ADMIN_TO_DRIVER",
+        sendPushNotification: true,
+      });
+      const data = res.data?.data || res.data || {};
 
       const sessionPayload: KycSessionData = {
         sessionId: data.sessionId,
         driverId,
         channelName: data.channelName,
         token: data.token,
+        adminToken: data.adminToken || data.token,
+        adminUid: data.adminUid,
+        callDirection: "ADMIN_TO_DRIVER",
+        t2driver: driver.t2driver,
+        pushSent: data.pushSent,
+        timeoutSeconds: data.timeoutSeconds,
         driver: {
           id: driverId,
           first_name: driver.first_name || driver.full_name?.split(" ")[0] || "Driver",
@@ -92,7 +110,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
           city: (driver as any).city,
         },
         documents: (driver.documents || []).map((d: any) => ({
-          id: d.id,
+          id: d.id || d.document_id,
           document_type: d.document_type,
           document_url: d.document_url || d.document_path || d.url,
           document_number: d.document_number,
@@ -230,7 +248,29 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
     }
   };
 
-  const handleApproveDriver = async () => {
+  const handleApproveDocuments = async () => {
+    try {
+      setLoading(true);
+      const driverId = driver.driver_id || driver.id || "";
+      const updated = await dispatch(verifyDriverAccount(driverId)).unwrap();
+
+      if (updated?.status === "active") {
+        message.success(`Driver ${driver.full_name} approved and moved to Drivers!`);
+      } else {
+        message.success(
+          `Documents approved for ${driver.full_name}. Driver will move to Drivers once Video KYC and Driving Test are completed.`,
+        );
+      }
+      dispatch(fetchDrivers());
+      onClose();
+    } catch (error: any) {
+      message.error(error || "Failed to approve documents");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleActivateFinalDriver = async () => {
     try {
       setLoading(true);
       const driverId = driver.driver_id || driver.id || "";
@@ -240,17 +280,11 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
           status: "active",
         }),
       ).unwrap();
-      try {
-        await dispatch(verifyDriverAccount(driverId)).unwrap();
-      } catch (e) {
-        console.log("Verify endpoint might not be needed or failed:", e);
-      }
-
-      message.success(`Driver ${driver.full_name} approved successfully!`);
+      message.success(`Driver ${driver.full_name} completed all stages and moved to Drivers!`);
       dispatch(fetchDrivers());
       onClose();
     } catch (error: any) {
-      message.error(error || "Failed to approve driver");
+      message.error(error || "Failed to activate driver");
     } finally {
       setLoading(false);
     }
@@ -333,7 +367,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
       className="premium-approval-modal"
       styles={{ body: { paddingBottom: 0, padding: 0 } }}
     >
-      <div className="p-6 pb-0">
+      <div className="p-6 pb-0 space-y-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
             <CheckCircleOutlined className="text-xl" />
@@ -343,10 +377,11 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
               Review Application
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium m-0">
-              Awaiting Admin Approval
+              Stage-Wise Verification &amp; Onboarding Review
             </p>
           </div>
         </div>
+        <OnboardingStageStepper driver={driver} compact />
       </div>
 
       <div className="flex h-[65vh] min-h-[500px] border-t border-slate-100 dark:border-slate-800 mt-4 mx-6">
@@ -378,11 +413,15 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                 <Tag color="blue" className="m-0 text-[10px] uppercase font-bold border-0">
                   New Driver
                 </Tag>
-                {driver.status === "pending_verification" && driver.onboarding_status === "DOCS_SUBMITTED" && (
-                  <Tag color="purple" className="m-0 text-[10px] uppercase font-bold border-0">
-                    🌐 Web Signup
-                  </Tag>
-                )}
+                {(() => {
+                  const sourceBadge = getSignupSourceBadge(driver.signup_source);
+                  if (!sourceBadge) return null;
+                  return (
+                    <Tag color={sourceBadge.tagColor} className="m-0 text-[10px] uppercase font-bold border-0">
+                      {sourceBadge.label}
+                    </Tag>
+                  );
+                })()}
                 {(driver.onboarding_status === "VIDEO_KYC_WAITING" || driver.onboarding_status === "VIDEO_KYC_IN_PROGRESS") && (
                   <Tag color="cyan" className="m-0 text-[10px] uppercase font-bold border-0 animate-pulse">
                     📹 Video KYC Req
@@ -392,20 +431,22 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
             </div>
           </div>
 
-          {/* Video KYC Verification Button */}
-          <div className="mt-3">
-            <Button
-              type="primary"
-              className="w-full bg-blue-600 hover:bg-blue-500 border-0 flex items-center justify-center font-bold text-xs py-2 shadow-sm"
-              icon={<VideoCameraOutlined />}
-              onClick={handleStartVideoKyc}
-              loading={kycLoading}
-            >
-              Start Live Video KYC Verification
-            </Button>
-          </div>
+          {/* Video KYC Verification Button - only visible once driver has requested or scheduled Video KYC */}
+          {isVideoKycQueueDriver(driver) && (
+            <div className="mt-3">
+              <Button
+                type="primary"
+                className="w-full bg-blue-600 hover:bg-blue-500 border-0 flex items-center justify-center font-bold text-xs py-2 shadow-sm"
+                icon={<VideoCameraOutlined />}
+                onClick={handleStartVideoKyc}
+                loading={kycLoading}
+              >
+                Start Live Video KYC Verification
+              </Button>
+            </div>
+          )}
 
-          {/* Contact Actions for Pending Web Signups */}
+          {/* Contact Actions for Pending Signups */}
           {driver.status === "pending_verification" && driver.onboarding_status === "DOCS_SUBMITTED" && (
             <div className="mt-4 flex gap-2">
               <Button
@@ -832,16 +873,56 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
             >
               Reject Application
             </Button>
-            <Button
-              type="primary"
-              size="large"
-              className="bg-emerald-500 hover:bg-emerald-600 border-none font-bold px-8 shadow-lg shadow-emerald-500/30"
-              icon={<CheckCircleOutlined />}
-              onClick={handleApproveDriver}
-              loading={loading}
-            >
-              Approve Driver
-            </Button>
+            {(() => {
+              const summary = getDriverVerificationSummary(driver);
+              if (summary.docs.state !== "verified") {
+                return (
+                  <Button
+                    type="primary"
+                    size="large"
+                    className="bg-emerald-500 hover:bg-emerald-600 border-none font-bold px-8 shadow-lg shadow-emerald-500/30"
+                    icon={<CheckCircleOutlined />}
+                    onClick={handleApproveDocuments}
+                    loading={loading}
+                  >
+                    Approve Documents
+                  </Button>
+                );
+              }
+              if (summary.allStagesVerified && !summary.isCompleted) {
+                return (
+                  <Button
+                    type="primary"
+                    size="large"
+                    className="bg-emerald-500 hover:bg-emerald-600 border-none font-bold px-8 shadow-lg shadow-emerald-500/30"
+                    icon={<CheckCircleOutlined />}
+                    onClick={handleActivateFinalDriver}
+                    loading={loading}
+                  >
+                    Activate Driver Account
+                  </Button>
+                );
+              }
+              return (
+                <div className="flex items-center gap-3">
+                  <Tag color={summary.overallColor} className="m-0 px-3 py-1 text-xs font-bold">
+                    {summary.overallLabel}
+                  </Tag>
+                  {(summary.drivingTest.label === "Pending Review" ||
+                    summary.drivingTest.state === "retest") && (
+                    <Button
+                      type="primary"
+                      onClick={() => {
+                        onClose();
+                        navigate("/driving-tests");
+                      }}
+                    >
+                      Open Driving Assessments
+                    </Button>
+                  )}
+                </div>
+              );
+            })()}
           </>
         )}
       </div>
@@ -942,8 +1023,26 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
             dispatch(fetchDrivers());
             onClose();
           }}
+          onRetryCall={() => {
+            setVideoKycOpen(false);
+            setVideoKycSession(null);
+            handleStartVideoKyc();
+          }}
+          onRequestSchedule={() => {
+            setScheduleModalOpen(true);
+          }}
         />
       )}
+
+      <ScheduleKycAppointmentModal
+        open={scheduleModalOpen}
+        driver={driver}
+        onClose={() => setScheduleModalOpen(false)}
+        onSuccess={() => {
+          setScheduleModalOpen(false);
+          dispatch(fetchDrivers());
+        }}
+      />
     </Modal>
   );
 };

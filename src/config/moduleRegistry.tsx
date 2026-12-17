@@ -65,9 +65,35 @@ const RechargeLayout = lazy(
       default: React.ComponentType<any>;
     }>,
 );
-const ManagePlans = lazy(
+const RideRechargePlansPage = lazy(
   () =>
-    import("../pages/RechargePlans/ManagePlans") as Promise<{ default: React.ComponentType<any> }>,
+    import("../pages/RideWallet/RideRechargePlansPage") as Promise<{
+      default: React.ComponentType<any>;
+    }>,
+);
+const DriverRideWalletsPage = lazy(
+  () =>
+    import("../pages/RideWallet/DriverRideWalletsPage") as Promise<{
+      default: React.ComponentType<any>;
+    }>,
+);
+const RideWalletTransactionsPage = lazy(
+  () =>
+    import("../pages/RideWallet/RideWalletTransactionsPage") as Promise<{
+      default: React.ComponentType<any>;
+    }>,
+);
+const RideRechargePaymentsPage = lazy(
+  () =>
+    import("../pages/RideWallet/RideRechargePaymentsPage") as Promise<{
+      default: React.ComponentType<any>;
+    }>,
+);
+const RideWalletSettingsPage = lazy(
+  () =>
+    import("../pages/RideWallet/RideWalletSettingsPage") as Promise<{
+      default: React.ComponentType<any>;
+    }>,
 );
 const SubscriptionListdata = lazy(
   () =>
@@ -75,17 +101,8 @@ const SubscriptionListdata = lazy(
       default: React.ComponentType<any>;
     }>,
 );
-// const SubscriptionDashboard = lazy(
-//   () =>
-//     import("../pages/RechargePlans/SubscriptionDashboard") as Promise<{
-//       default: React.ComponentType<any>;
-//     }>,
-// );
 const SubscriptionOffers = lazy(
   () => import("../pages/Promotions") as Promise<{ default: React.ComponentType<any> }>,
-);
-const PaymentHistory = lazy(
-  () => import("../pages/PaymentHistory") as Promise<{ default: React.ComponentType<any> }>,
 );
 const TripTransactions = lazy(
   () => import("../pages/TripTransactions") as Promise<{ default: React.ComponentType<any> }>,
@@ -353,7 +370,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     },
   },
 
-  // Recharge Plans (nested layout + submenu)
+  // Ride Wallet & Recharge Plans (nested layout + submenu)
   {
     topGroup: "plans",
     rbacModule: "recharge",
@@ -366,15 +383,39 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
           path: "manage",
           element: (
             <Suspense fallback={<RouteLoadingFallback />}>
-              <ManagePlans />
+              <RideRechargePlansPage />
             </Suspense>
           ),
         },
         {
-          path: "subscriptions",
+          path: "wallets",
           element: (
             <Suspense fallback={<RouteLoadingFallback />}>
-              <SubscriptionListdata />
+              <DriverRideWalletsPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: "transactions",
+          element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <RideWalletTransactionsPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: "payments",
+          element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <RideRechargePaymentsPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: "settings",
+          element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <RideWalletSettingsPage />
             </Suspense>
           ),
         },
@@ -387,29 +428,29 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
           ),
         },
         {
-          path: "payments",
+          path: "subscriptions",
           element: (
             <Suspense fallback={<RouteLoadingFallback />}>
-              <PaymentHistory />
+              <SubscriptionListdata />
             </Suspense>
           ),
         },
       ],
     },
     menu: {
-      label: "Recharge Plans",
+      label: "Ride Wallet & Plans",
       key: "/recharge-plans",
       icon: <MdOutlineAccountBalanceWallet />,
       children: [
-        { label: <Link to="/recharge-plans/manage">Manage Plans</Link>, key: "/recharge-plans/manage" },
-        {
-          label: <Link to="/recharge-plans/subscriptions">Subscription Listdata</Link>,
-          key: "/recharge-plans/subscriptions",
-        },
+        { label: <Link to="/recharge-plans/manage">Recharge Plans (10x)</Link>, key: "/recharge-plans/manage" },
+        { label: <Link to="/recharge-plans/wallets">Driver Ride Wallets</Link>, key: "/recharge-plans/wallets" },
+        { label: <Link to="/recharge-plans/transactions">Wallet Ledger</Link>, key: "/recharge-plans/transactions" },
+        { label: <Link to="/recharge-plans/payments">Recharge Payments</Link>, key: "/recharge-plans/payments" },
+        { label: <Link to="/recharge-plans/settings">Wallet &amp; Rules Config</Link>, key: "/recharge-plans/settings" },
         { label: <Link to="/recharge-plans/offers">Offers</Link>, key: "/recharge-plans/offers" },
         {
-          label: <Link to="/recharge-plans/payments">Payment History</Link>,
-          key: "/recharge-plans/payments",
+          label: <Link to="/recharge-plans/subscriptions">Legacy Subscriptions</Link>,
+          key: "/recharge-plans/subscriptions",
         },
       ],
     },

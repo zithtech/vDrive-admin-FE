@@ -19,11 +19,12 @@ import {
   Progress,
   Image,
   Dropdown,
-  Switch,
 } from "antd";
 import type { MenuProps } from "antd";
 import dayjs from "dayjs";
 import type { Driver, DriverStatus } from "../../store/slices/driverSlice";
+import { getDriverVerificationSummary } from "../../utils/driverOnboarding";
+import OnboardingStageStepper from "../DriverApplications/OnboardingStageStepper";
 import { useAppDispatch } from "../../store/hooks";
 import {
   updateDriverStatus,
@@ -35,6 +36,11 @@ import {
 } from "../../store/slices/driverSlice";
 import { useHasPermission } from "../../hooks/usePermission";
 import axiosIns from "../../api/axios";
+import {
+  rideWalletApi,
+  type RideWalletTransactionRow,
+  type RideRechargePaymentRow,
+} from "../../api/rideWalletApi";
 import {
   calculatePerformanceMetrics,
   type PerformanceMetrics,
@@ -168,22 +174,58 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
   const [statusAction, setStatusAction] = useState<DriverStatus | null>(null);
   const [statusReason, setStatusReason] = useState("");
 
-  // Subscription Eligibility State
-  const [eligibility, setEligibility] = React.useState({
-    basic: driver?.subscription_eligibility?.basic ?? true,
-    elite: driver?.subscription_eligibility?.elite ?? false,
-    premium: driver?.subscription_eligibility?.premium ?? false,
+  // Ride Wallet State (separate from legacy driver_wallets & earnings)
+  const canAdjustRideWallet = useHasPermission("recharge", "update");
+  const [rideWalletLoading, setRideWalletLoading] = useState(false);
+  const [rideWalletSummary, setRideWalletSummary] = useState<{
+    available_balance: number;
+    total_credited: number;
+    total_deducted: number;
+    last_recharge_at: string | null;
+  }>({
+    available_balance: Number(driver?.ride_wallet?.available_balance || 0),
+    total_credited: Number(driver?.ride_wallet?.total_credited || 0),
+    total_deducted: Number(driver?.ride_wallet?.total_deducted || 0),
+    last_recharge_at: driver?.ride_wallet?.last_recharge_at || null,
   });
-  const [eligibilitySaving, setEligibilitySaving] = React.useState(false);
+  const [rideWalletTxns, setRideWalletTxns] = useState<RideWalletTransactionRow[]>([]);
+  const [rideWalletPayments, setRideWalletPayments] = useState<RideRechargePaymentRow[]>([]);
+  const [rwAdjustOpen, setRwAdjustOpen] = useState(false);
+  const [rwAdjustType, setRwAdjustType] = useState<"CREDIT" | "DEBIT">("CREDIT");
+  const [rwAdjustAmount, setRwAdjustAmount] = useState<string>("100");
+  const [rwAdjustReason, setRwAdjustReason] = useState<string>("");
+  const [rwAdjustSaving, setRwAdjustSaving] = useState(false);
 
-  // Sync local state when the driver prop changes
-  React.useEffect(() => {
-    setEligibility({
-      basic: driver?.subscription_eligibility?.basic ?? true,
-      elite: driver?.subscription_eligibility?.elite ?? false,
-      premium: driver?.subscription_eligibility?.premium ?? false,
-    });
-  }, [driver?.subscription_eligibility, driver?.driverId, driver?.driver_id]);
+  const loadDriverRideWallet = useCallback(async () => {
+    const id = driver?.driverId || driver?.driver_id || driver?.id;
+    if (!id) return;
+    try {
+      setRideWalletLoading(true);
+      const data = await rideWalletApi.getDriverWallet(String(id), { limit: 25, offset: 0 });
+      if (data?.wallet) {
+        setRideWalletSummary({
+          available_balance: Number(data.wallet.available_balance || 0),
+          total_credited: Number(data.wallet.total_credited || 0),
+          total_deducted: Number(data.wallet.total_deducted || 0),
+          last_recharge_at: data.wallet.last_recharge_at || null,
+        });
+      }
+      setRideWalletTxns(data?.transactions || []);
+      setRideWalletPayments(data?.recharge_payments || []);
+    } catch {
+      // ignore fallback to driver.ride_wallet
+    } finally {
+      setRideWalletLoading(false);
+    }
+  }, [driver?.driverId, driver?.driver_id, driver?.id]);
+
+  useEffect(() => {
+    if (open && (driver?.driverId || driver?.driver_id || driver?.id)) {
+      loadDriverRideWallet();
+    }
+  }, [open, loadDriverRideWallet, driver?.driverId, driver?.driver_id, driver?.id]);
+
+  // Subscription tier gating was retired under the 10x Ride Wallet system.
 
   const BLOCK_REASONS = [
     "Serious safety violation or physical altercation.",
@@ -425,16 +467,23 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
 
   const handleApproveAccount = () => {
     if (!driver) return;
+    const summary = getDriverVerificationSummary(driver);
     Modal.confirm({
-      title: "Approve Driver Account",
-      content: "This will verify all documents and activate the driver account. Continue?",
+      title: summary.allStagesVerified ? "Activate Driver Account" : "Approve Driver Documents",
+      content: summary.allStagesVerified
+        ? "All verification stages (Documents, Video KYC, and Driving Test) are complete. Activate this driver account?"
+        : "This will verify all documents and keep the driver in onboarding until Video KYC and Driving Test are completed. Continue?",
       onOk: async () => {
         setLoadingAction("approve-account");
         try {
-          await dispatch(
+          const updated = await dispatch(
             verifyDriverAccount(driver.driverId || driver.driver_id || driver.id || ""),
           ).unwrap();
-          message.success("Driver account approved and activated");
+          if (updated?.status === "active") {
+            message.success("Driver account approved and activated");
+          } else {
+            message.success("Documents approved. Video KYC and Driving Test remain required before activation.");
+          }
         } catch (err: any) {
           message.error(err || "Failed to approve account");
         } finally {
@@ -540,6 +589,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
 
   const basicInfo = (
     <div className="space-y-6">
+      {driver && <OnboardingStageStepper driver={driver} />}
       <div className="content-card p-6">
         <div className="flex justify-between items-start mb-6">
           <Title
@@ -1167,18 +1217,56 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
                 type="secondary"
                 className="info-label text-[10px] text-blue-600 dark:text-blue-400"
               >
-                Active Subscription
+                Available Ride Wallet Balance (10x Value)
               </Text>
               <div className="text-xl font-bold text-blue-800 dark:text-blue-300 mt-1">
-                {driver?.active_subscription?.plan_name || "No Active Plan"}
+                ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </div>
+              <Text type="secondary" className="text-[11px]">
+                Never expires • Separate from earnings &amp; cash wallet
+              </Text>
             </div>
-            <RocketOutlined className="text-blue-200 dark:text-blue-800 text-3xl" />
+            <WalletOutlined className="text-blue-200 dark:text-blue-800 text-3xl" />
           </div>
         </div>
       </div>
     </div>
   );
+
+  const handleDriverRideWalletAdjust = async () => {
+    const id = driver?.driverId || driver?.driver_id || driver?.id;
+    const amt = Number(rwAdjustAmount);
+    if (!id) return;
+    if (!amt || amt <= 0) {
+      message.warning("Amount must be greater than ₹0");
+      return;
+    }
+    if (rwAdjustReason.trim().length < 3) {
+      message.warning("Please provide a reason (at least 3 characters)");
+      return;
+    }
+    if (rwAdjustType === "DEBIT" && rideWalletSummary.available_balance - amt < 0) {
+      message.error("Debit cannot result in a negative ride wallet balance");
+      return;
+    }
+    try {
+      setRwAdjustSaving(true);
+      await rideWalletApi.adjustDriverWallet(String(id), {
+        adjustment_type: rwAdjustType,
+        amount: amt,
+        reason: rwAdjustReason.trim(),
+        idempotency_key: `drv_dtl_adj_${id}_${Date.now()}`,
+      });
+      message.success("Ride wallet balance adjusted");
+      setRwAdjustOpen(false);
+      setRwAdjustReason("");
+      await loadDriverRideWallet();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || "Failed to adjust ride wallet");
+    } finally {
+      setRwAdjustSaving(false);
+    }
+  };
 
   const rechargePlanInfo = (
     <div className="space-y-6">
@@ -1188,87 +1276,133 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
             level={4}
             className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
           >
-            <SyncOutlined className="text-indigo-500" /> Active Recharge Plan
+            <WalletOutlined className="text-indigo-500" /> Ride Wallet (10x Value)
           </Title>
-          {driver?.active_subscription?.status === "active" ? (
-            <Tag color="#4ade80" className="status-badge border-none text-green-900">
-              Active
-            </Tag>
-          ) : (
-            <Tag color="#f87171" className="status-badge border-none text-white">
-              Inactive
-            </Tag>
-          )}
+          <div className="flex items-center gap-2">
+            {rideWalletSummary.available_balance > 0 ? (
+              <Tag color="#4ade80" className="status-badge border-none text-green-900">
+                Ride Eligible
+              </Tag>
+            ) : (
+              <Tag color="#f87171" className="status-badge border-none text-white">
+                Recharge Required
+              </Tag>
+            )}
+            {canAdjustRideWallet && (
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => {
+                  setRwAdjustType("CREDIT");
+                  setRwAdjustAmount("100");
+                  setRwAdjustReason("");
+                  setRwAdjustOpen(true);
+                }}
+              >
+                Adjust
+              </Button>
+            )}
+          </div>
         </div>
 
-        {driver?.active_subscription ? (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-6">
-              <div className="stat-box">
-                <Text type="secondary" className="info-label text-[10px]">
-                  Plan Name
-                </Text>
-                <div className="font-bold text-lg text-gray-800 dark:text-slate-100 mt-1">
-                  {driver.active_subscription.plan_name}
-                </div>
-              </div>
-              <div className="stat-box text-right">
-                <Text type="secondary" className="info-label text-[10px]">
-                  Billing Cycle
-                </Text>
-                <div className="font-bold capitalize text-lg text-indigo-600 dark:text-indigo-400 mt-1">
-                  {driver.active_subscription.billing_cycle}
-                </div>
-              </div>
-            </div>
-
-            <div className="info-grid bg-gray-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-gray-100 dark:border-slate-700">
-              <div className="info-item">
-                <div className="info-icon-wrapper bg-white dark:bg-slate-800">
-                  <CalendarOutlined className="text-blue-500" />
-                </div>
-                <div className="info-content">
-                  <span className="info-label">Start Date</span>
-                  <span className="info-value font-bold">
-                    {dayjs(driver.active_subscription.start_date).format("MMM D, YYYY")}
-                  </span>
-                </div>
-              </div>
-              <div className="info-item">
-                <div className="info-icon-wrapper bg-white dark:bg-slate-800">
-                  <CalendarOutlined className="text-red-500" />
-                </div>
-                <div className="info-content">
-                  <span className="info-label">Expiry Date</span>
-                  <span className="info-value font-bold">
-                    {dayjs(driver.active_subscription.expiry_date).format("MMM D, YYYY")}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="stat-box bg-indigo-50 dark:bg-indigo-900/20 border-indigo-100 dark:border-indigo-800/30 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-white dark:bg-indigo-900/40 flex items-center justify-center text-xl font-black text-indigo-600 dark:text-indigo-400 shadow-sm">
-                {dayjs(driver.active_subscription.expiry_date).diff(dayjs(), "day")}
-              </div>
-              <div>
-                <Text type="secondary" className="text-[10px] font-bold block dark:text-slate-400">
-                  DAYS REMAINING
-                </Text>
-                <Text className="text-sm font-medium text-indigo-900 dark:text-indigo-200">
-                  Plan expires on {dayjs(driver.active_subscription.expiry_date).format("MMMM D")}
-                </Text>
-              </div>
-            </div>
+        {rideWalletLoading ? (
+          <div className="flex justify-center py-8">
+            <Spin />
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center py-12 text-center">
-            <div className="w-20 h-20 rounded-full bg-gray-50 dark:bg-slate-800 flex items-center justify-center mb-4">
-              <StopOutlined style={{ fontSize: 32, color: "#cbd5e1" }} />
+          <div className="space-y-5">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="stat-box">
+                <Text type="secondary" className="info-label text-[10px]">
+                  Available
+                </Text>
+                <div className="font-bold text-base text-emerald-600 dark:text-emerald-400 mt-1">
+                  ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="stat-box">
+                <Text type="secondary" className="info-label text-[10px]">
+                  Credited (10x)
+                </Text>
+                <div className="font-bold text-base text-gray-800 dark:text-slate-100 mt-1">
+                  ₹{rideWalletSummary.total_credited.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="stat-box">
+                <Text type="secondary" className="info-label text-[10px]">
+                  Ride Deducted
+                </Text>
+                <div className="font-bold text-base text-rose-600 dark:text-rose-400 mt-1">
+                  ₹{rideWalletSummary.total_deducted.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                </div>
+              </div>
             </div>
-            <p className="text-gray-400 dark:text-slate-500 font-medium">
-              No active recharge plan found for this driver.
-            </p>
+
+            <div>
+              <Text strong className="block text-xs uppercase text-gray-500 mb-2">
+                Recent Ledger Activity ({rideWalletTxns.length})
+              </Text>
+              {rideWalletTxns.length === 0 ? (
+                <div className="text-xs text-gray-400 py-4 text-center border border-dashed rounded-xl">
+                  No ride wallet transactions yet.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {rideWalletTxns.slice(0, 10).map((tx) => {
+                    const isDebit =
+                      tx.transaction_type === "DEBIT" ||
+                      (tx.transaction_type === "ADJUSTMENT" &&
+                        Number(tx.balance_after) < Number(tx.balance_before));
+                    return (
+                      <div
+                        key={tx.id}
+                        className="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-gray-800 dark:text-slate-100 truncate">
+                            {tx.description}
+                          </div>
+                          <div className="text-[11px] text-gray-400">
+                            {tx.source} • {dayjs(tx.created_at).format("DD MMM, hh:mm A")}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className={`font-bold ${isDebit ? "text-rose-600" : "text-emerald-600"}`}>
+                            {isDebit ? "-" : "+"}₹{Number(tx.amount).toLocaleString("en-IN")}
+                          </div>
+                          <div className="text-[10px] text-gray-400">
+                            Bal: ₹{Number(tx.balance_after).toLocaleString("en-IN")}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {rideWalletPayments.length > 0 && (
+              <div>
+                <Text strong className="block text-xs uppercase text-gray-500 mb-2">
+                  Actual Recharge Payments ({rideWalletPayments.length})
+                </Text>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {rideWalletPayments.slice(0, 5).map((p) => (
+                    <div
+                      key={p.id}
+                      className="p-2 rounded-lg bg-gray-50 dark:bg-slate-800/50 flex justify-between text-xs"
+                    >
+                      <span>
+                        Paid ₹{Number(p.actual_payment_amount)} → ₹{Number(p.ride_value)}
+                      </span>
+                      <Tag color={p.payment_status === "PAID" ? "green" : "default"} className="m-0">
+                        {p.payment_status}
+                      </Tag>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1453,128 +1587,40 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
   );
   // ── Subscription Eligibility Tab ──────────────────────────────────────
 
-  const handleEligibilitySave = async () => {
-    if (!driver) return;
-    setEligibilitySaving(true);
-    try {
-      await dispatch(
-        updateDriverProfile({
-          driver_id: driver.driverId || driver.driver_id || driver.id || "",
-          data: {
-            subscription_eligibility: eligibility,
-          },
-        }),
-      ).unwrap();
-      message.success("Subscription eligibility updated successfully");
-    } catch (err: any) {
-      message.error(err || "Failed to update eligibility");
-    } finally {
-      setEligibilitySaving(false);
-    }
-  };
-
-  const eligibilityHasChanges =
-    eligibility.basic !== (driver?.subscription_eligibility?.basic ?? true) ||
-    eligibility.elite !== (driver?.subscription_eligibility?.elite ?? false) ||
-    eligibility.premium !== (driver?.subscription_eligibility?.premium ?? false);
-
   const subscriptionEligibilityContent = (
     <div className="space-y-6">
       <div className="content-card p-6">
-        <div className="flex justify-between items-center mb-6">
+        <div className="flex justify-between items-center mb-4">
           <Title
             level={4}
             className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
           >
-            <SafetyCertificateOutlined className="text-emerald-500" /> Subscription Eligibility
+            <SafetyCertificateOutlined className="text-emerald-500" /> Ride Eligibility Policy
           </Title>
-          <Tag color="#6366f1" className="status-badge border-none text-white">
-            Access Control
+          <Tag color="#10b981" className="status-badge border-none text-white">
+            Ride Wallet Active
           </Tag>
         </div>
 
-        <Text type="secondary" className="block mb-6 text-sm">
-          Control which subscription tiers this driver is allowed to purchase. Basic is always
-          enabled for all drivers.
+        <Text type="secondary" className="block mb-4 text-sm">
+          Subscription tier restrictions (Basic / Elite / Premium) have been permanently removed.
+          All verified drivers are eligible for every ride type anytime, subject to having a
+          sufficient non-expiring Ride Wallet balance.
         </Text>
 
-        <div className="space-y-4">
-          {/* Basic – always on */}
-          <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-100 dark:border-slate-700">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gray-200 dark:bg-slate-700 flex items-center justify-center text-gray-500 dark:text-slate-400">
-                <RocketOutlined />
-              </div>
-              <div>
-                <Text strong className="block text-gray-800 dark:text-slate-100">
-                  Basic
-                </Text>
-                <Text type="secondary" className="text-xs">
-                  Default tier – always enabled
-                </Text>
-              </div>
-            </div>
-            <Switch checked disabled className="bg-green-500" />
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-between">
+          <div>
+            <Text strong className="block text-emerald-900 dark:text-emerald-200">
+              Current Available Ride Value
+            </Text>
+            <Text type="secondary" className="text-xs">
+              Deducted only after a ride is successfully completed
+            </Text>
           </div>
-
-          {/* Elite */}
-          <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-100 dark:border-slate-700">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-                <RocketOutlined />
-              </div>
-              <div>
-                <Text strong className="block text-gray-800 dark:text-slate-100">
-                  Elite
-                </Text>
-                <Text type="secondary" className="text-xs">
-                  Unlocks elite-tier features and pricing
-                </Text>
-              </div>
-            </div>
-            <Switch
-              checked={eligibility.elite}
-              onChange={(checked) => setEligibility((prev) => ({ ...prev, elite: checked }))}
-              disabled={!canUpdateDriver}
-            />
-          </div>
-
-          {/* Premium */}
-          <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-slate-800/50 border border-gray-100 dark:border-slate-700">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center text-amber-600 dark:text-amber-400">
-                <RocketOutlined />
-              </div>
-              <div>
-                <Text strong className="block text-gray-800 dark:text-slate-100">
-                  Premium
-                </Text>
-                <Text type="secondary" className="text-xs">
-                  Unlocks premium-tier features and pricing
-                </Text>
-              </div>
-            </div>
-            <Switch
-              checked={eligibility.premium}
-              onChange={(checked) => setEligibility((prev) => ({ ...prev, premium: checked }))}
-              disabled={!canUpdateDriver}
-            />
+          <div className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
+            ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
           </div>
         </div>
-
-        {canUpdateDriver && (
-          <div className="mt-6 flex justify-end">
-            <Button
-              type="primary"
-              onClick={handleEligibilitySave}
-              loading={eligibilitySaving}
-              disabled={!eligibilityHasChanges}
-              className="!bg-indigo-600 hover:!bg-indigo-700 !border-none !rounded-lg !h-10 !px-6 !font-semibold"
-            >
-              Save Changes
-            </Button>
-          </div>
-        )}
       </div>
     </div>
   );
@@ -1619,7 +1665,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
     },
     {
       label: (
-        <Tooltip title="Recharge Plan">
+        <Tooltip title="Ride Wallet">
           <SyncOutlined />
         </Tooltip>
       ),
@@ -1637,7 +1683,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
     },
     {
       label: (
-        <Tooltip title="Eligibility">
+        <Tooltip title="Ride Eligibility">
           <SafetyCertificateOutlined />
         </Tooltip>
       ),
@@ -2308,6 +2354,62 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
                 </Tag>
               ))}
             </div>
+          </div>
+        </div>
+      </Modal>
+      {/* Ride Wallet Audited Adjustment Modal */}
+      <Modal
+        open={rwAdjustOpen}
+        onCancel={() => setRwAdjustOpen(false)}
+        onOk={handleDriverRideWalletAdjust}
+        confirmLoading={rwAdjustSaving}
+        title={`Adjust Ride Wallet — ${driver?.full_name || "Driver"}`}
+        okText="Apply Audited Adjustment"
+        destroyOnClose
+      >
+        <div className="space-y-4 pt-2">
+          <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex justify-between text-sm">
+            <span className="text-slate-500">Current Ride Balance</span>
+            <span className="font-bold">
+              ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+              Adjustment Type
+            </label>
+            <Radio.Group
+              value={rwAdjustType}
+              onChange={(e) => setRwAdjustType(e.target.value)}
+              optionType="button"
+              buttonStyle="solid"
+            >
+              <Radio.Button value="CREDIT">Credit (+)</Radio.Button>
+              <Radio.Button value="DEBIT">Debit (-)</Radio.Button>
+            </Radio.Group>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Amount (₹ Ride Value)
+            </label>
+            <Input
+              type="number"
+              min="1"
+              step="0.01"
+              value={rwAdjustAmount}
+              onChange={(e) => setRwAdjustAmount(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Mandatory Audit Reason
+            </label>
+            <Input.TextArea
+              rows={2}
+              placeholder="Explain why this manual balance adjustment is needed..."
+              value={rwAdjustReason}
+              onChange={(e) => setRwAdjustReason(e.target.value)}
+            />
           </div>
         </div>
       </Modal>

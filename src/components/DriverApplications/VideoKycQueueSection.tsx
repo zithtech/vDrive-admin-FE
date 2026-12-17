@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Table,
   Button,
@@ -7,6 +7,7 @@ import {
   Badge,
   Tooltip,
   Input,
+  Select,
   Space,
   Empty,
 } from "antd";
@@ -30,6 +31,15 @@ import ScheduleKycAppointmentModal, {
 } from "./ScheduleKycAppointmentModal";
 import AdminAvailabilityManager from "./AdminAvailabilityManager";
 import VideoKycCallHistorySection from "./VideoKycCallHistorySection";
+import { getMediaUrl } from "../DriverDetails/DriverDetails";
+import {
+  KYC_WAIT_PRESETS,
+  computeDriverWaitState,
+  formatClockDuration,
+  formatHumanizedWait,
+  type DriverWaitState,
+  type KycWaitThresholds,
+} from "../../utils/kycWaitTime";
 
 dayjs.extend(relativeTime);
 
@@ -42,61 +52,76 @@ interface VideoKycQueueSectionProps {
   kycLoadingDriverId?: string | null;
 }
 
-// Live ticking timer component for each waiting driver
-const LiveWaitTimer: React.FC<{ requestedAt?: string; createdAt?: string }> = ({
-  requestedAt,
-  createdAt,
-}) => {
-  const baseTime = requestedAt || createdAt || new Date().toISOString();
-  const [secondsElapsed, setSecondsElapsed] = useState(() => {
-    return Math.max(0, dayjs().diff(dayjs(baseTime), "second"));
-  });
+const SOURCE_LABELS: Record<DriverWaitState["baseTimeSource"], string> = {
+  kyc_requested_at: "KYC requested",
+  updated_at: "Last status update",
+  created_at: "Profile created",
+  none: "Timestamp unavailable",
+};
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setSecondsElapsed(Math.max(0, dayjs().diff(dayjs(baseTime), "second")));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [baseTime]);
+const LiveWaitTimer: React.FC<{ waitState: DriverWaitState }> = ({ waitState }) => {
+  const {
+    baseTimestamp,
+    baseTimeSource,
+    elapsedSeconds,
+    remainingSeconds,
+    timeoutSeconds,
+    stage,
+    isTimedOut,
+  } = waitState;
 
-  const mins = Math.floor(secondsElapsed / 60);
-  const secs = secondsElapsed % 60;
-  const formatted = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  if (!baseTimestamp) {
+    return <span className="text-xs text-slate-400">—</span>;
+  }
 
-  // Stage 1 (0-2m: waiting), Stage 2 (2-4m: retrying), Stage 3 (4m+: timeout)
-  const isRetrying = mins >= 2 && mins < 4;
-  const isTimeout = mins >= 4;
+  const formattedTimestamp = dayjs(baseTimestamp).format("DD MMM YYYY, hh:mm A");
+  const timeoutMins = Math.round(timeoutSeconds / 60);
+  const tooltipText = `${SOURCE_LABELS[baseTimeSource]}: ${formattedTimestamp} (${formatHumanizedWait(elapsedSeconds)} ago)`;
+
+  if (isTimedOut) {
+    return (
+      <Tooltip title={tooltipText}>
+        <div className="flex items-center gap-1.5 text-xs">
+          <ClockCircleOutlined className="text-rose-500 flex-shrink-0" />
+          <span className="font-mono font-bold px-1.5 py-0.5 rounded border text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800">
+            {formatHumanizedWait(elapsedSeconds)}
+          </span>
+          <span className="text-[10px] text-slate-400 font-sans whitespace-nowrap">
+            (Wait &gt; {timeoutMins}m)
+          </span>
+        </div>
+      </Tooltip>
+    );
+  }
+
+  const isRetrying = stage === "retrying";
+  const clockFormatted = formatClockDuration(elapsedSeconds);
+  const remainingLabel = `${formatHumanizedWait(remainingSeconds)} left`;
 
   return (
-    <div className="flex items-center gap-1.5 font-mono text-xs">
-      <ClockCircleOutlined
-        className={
-          isTimeout
-            ? "text-rose-500 animate-spin"
-            : isRetrying
-              ? "text-amber-500 animate-pulse"
-              : "text-blue-500"
-        }
-      />
-      <span
-        className={`font-bold px-1.5 py-0.5 rounded border ${
-          isTimeout
-            ? "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800"
-            : isRetrying
+    <Tooltip title={tooltipText}>
+      <div className="flex items-center gap-1.5 font-mono text-xs">
+        <ClockCircleOutlined
+          className={
+            isRetrying
+              ? "text-amber-500 animate-pulse flex-shrink-0"
+              : "text-blue-500 flex-shrink-0"
+          }
+        />
+        <span
+          className={`font-bold px-1.5 py-0.5 rounded border ${
+            isRetrying
               ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800"
               : "text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800"
-        }`}
-      >
-        {formatted}
-      </span>
-      <span className="text-[10px] text-slate-400 font-sans">
-        {isTimeout
-          ? "(Wait > 4m)"
-          : isRetrying
-            ? "(Attempt 2)"
-            : "(Initial wait)"}
-      </span>
-    </div>
+          }`}
+        >
+          {clockFormatted}
+        </span>
+        <span className="text-[10px] text-slate-400 font-sans whitespace-nowrap">
+          {isRetrying ? `Attempt 2 • ${remainingLabel}` : `Initial • ${remainingLabel}`}
+        </span>
+      </div>
+    </Tooltip>
   );
 };
 
@@ -108,11 +133,12 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
   onRefresh,
   kycLoadingDriverId,
 }) => {
-  // 5 Main Tabs
   const [activeTab, setActiveTab] = useState<
     "queue" | "needs_scheduling" | "scheduled" | "history" | "availability"
   >("queue");
   const [searchText, setSearchText] = useState("");
+  const [slaPresetKey, setSlaPresetKey] = useState<string>(KYC_WAIT_PRESETS[0].value);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Scheduling Modal State
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
@@ -126,49 +152,98 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     Record<string, { date: string; slot: TimeSlotOption; officerName: string }>
   >({});
 
-  // Categorize drivers based on status and elapsed time
-  const liveWaitingDrivers = drivers.filter((d) => {
-    const isWaiting =
-      d.onboarding_status === "VIDEO_KYC_WAITING" ||
-      d.onboarding_status === "VIDEO_KYC_RETRYING" ||
-      d.onboarding_status === "VIDEO_KYC_IN_PROGRESS";
-
-    // If driver already scheduled, don't show in live waiting
-    if (scheduledDriversMap[d.driver_id || d.id || ""]) return false;
-
-    // Check if waiting > 4 minutes (240s)
-    const baseTime = (d as any).kyc_requested_at || (d as any).updated_at || d.created_at;
-    const diffSeconds = baseTime ? dayjs().diff(dayjs(baseTime), "second") : 0;
-    const isOver4Mins = diffSeconds >= 240;
-
-    return isWaiting && !isOver4Mins;
-  });
-
-  const needsSchedulingDrivers = drivers.filter((d) => {
-    // If already scheduled, exclude from needs scheduling
-    if (scheduledDriversMap[d.driver_id || d.id || ""]) return false;
-
-    const isPendingScheduleStatus =
-      d.onboarding_status === "VIDEO_KYC_PENDING_SCHEDULING";
-
-    const isWaiting =
-      d.onboarding_status === "VIDEO_KYC_WAITING" ||
-      d.onboarding_status === "VIDEO_KYC_RETRYING";
-
-    const baseTime = (d as any).kyc_requested_at || (d as any).updated_at || d.created_at;
-    const diffSeconds = baseTime ? dayjs().diff(dayjs(baseTime), "second") : 0;
-    const isOver4Mins = diffSeconds >= 240;
-
-    return isPendingScheduleStatus || (isWaiting && isOver4Mins);
-  });
-
-  const scheduledDrivers = drivers.filter((d) => {
-    const driverId = d.driver_id || d.id || "";
+  const thresholds: KycWaitThresholds = useMemo(() => {
     return (
-      d.onboarding_status === "VIDEO_KYC_SCHEDULED" ||
-      Boolean(scheduledDriversMap[driverId])
+      KYC_WAIT_PRESETS.find((p) => p.value === slaPresetKey)?.thresholds ||
+      KYC_WAIT_PRESETS[0].thresholds
     );
-  });
+  }, [slaPresetKey]);
+
+  const timeoutMins = Math.round(thresholds.timeoutSeconds / 60);
+
+  // Compute dynamic wait states synchronized with shared clock
+  const waitStateByDriverId = useMemo(() => {
+    const map = new Map<string, DriverWaitState>();
+    for (const d of drivers) {
+      const id = d.driver_id || d.id || "";
+      if (id) {
+        map.set(id, computeDriverWaitState(d, nowMs, thresholds));
+      }
+    }
+    return map;
+  }, [drivers, nowMs, thresholds]);
+
+  const { liveWaitingDrivers, needsSchedulingDrivers, scheduledDrivers } = useMemo(() => {
+    const live: Driver[] = [];
+    const needsScheduling: Driver[] = [];
+    const scheduled: Driver[] = [];
+
+    for (const d of drivers) {
+      const driverId = d.driver_id || d.id || "";
+      const isAlreadyScheduled =
+        d.onboarding_status === "VIDEO_KYC_SCHEDULED" ||
+        Boolean(scheduledDriversMap[driverId]);
+
+      if (isAlreadyScheduled) {
+        scheduled.push(d);
+        continue;
+      }
+
+      const waitState = waitStateByDriverId.get(driverId) || computeDriverWaitState(d, nowMs, thresholds);
+      const isPendingScheduleStatus =
+        d.onboarding_status === "VIDEO_KYC_PENDING_SCHEDULING";
+      const isWaitingStatus =
+        d.onboarding_status === "VIDEO_KYC_WAITING" ||
+        d.onboarding_status === "VIDEO_KYC_RETRYING" ||
+        d.onboarding_status === "VIDEO_KYC_IN_PROGRESS";
+
+      if (isPendingScheduleStatus) {
+        needsScheduling.push(d);
+      } else if (isWaitingStatus) {
+        if (waitState.isTimedOut) {
+          needsScheduling.push(d);
+        } else {
+          live.push(d);
+        }
+      }
+    }
+
+    // Sort live queue by longest waiting first (most urgent at top)
+    live.sort((a, b) => {
+      const wa = waitStateByDriverId.get(a.driver_id || a.id || "")?.elapsedSeconds ?? 0;
+      const wb = waitStateByDriverId.get(b.driver_id || b.id || "")?.elapsedSeconds ?? 0;
+      return wb - wa;
+    });
+
+    // Sort needs scheduling by most recently requested first so fresh timeouts appear at top
+    needsScheduling.sort((a, b) => {
+      const wa = waitStateByDriverId.get(a.driver_id || a.id || "")?.elapsedSeconds ?? 0;
+      const wb = waitStateByDriverId.get(b.driver_id || b.id || "")?.elapsedSeconds ?? 0;
+      return wa - wb;
+    });
+
+    return {
+      liveWaitingDrivers: live,
+      needsSchedulingDrivers: needsScheduling,
+      scheduledDrivers: scheduled,
+    };
+  }, [drivers, scheduledDriversMap, waitStateByDriverId, nowMs, thresholds]);
+
+  // Single shared clock: 1s tick when live waiting drivers exist, 15s tick for overdue scheduling queue
+  const hasLiveWaiting = liveWaitingDrivers.length > 0;
+  const hasOverdueWaiting = needsSchedulingDrivers.length > 0;
+
+  useEffect(() => {
+    if (!hasLiveWaiting && !hasOverdueWaiting) return;
+    if (activeTab === "history" || activeTab === "availability") return;
+
+    const tickMs = hasLiveWaiting ? 1000 : 15000;
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, tickMs);
+
+    return () => clearInterval(interval);
+  }, [hasLiveWaiting, hasOverdueWaiting, activeTab]);
 
   // Handle opening schedule modal
   const handleOpenScheduleModal = (driver: Driver) => {
@@ -184,7 +259,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     officerName: string;
     notes?: string;
   }) => {
-    // 1. Mark slot as booked in timeSlots to prevent double booking
     setTimeSlots((prev) =>
       prev.map((s) => {
         if (s.id === appointment.slot.id) {
@@ -201,7 +275,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
       }),
     );
 
-    // 2. Track scheduled appointment
     setScheduledDriversMap((prev) => ({
       ...prev,
       [appointment.driverId]: {
@@ -211,11 +284,9 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
       },
     }));
 
-    // 3. Switch to Scheduled tab
     setActiveTab("scheduled");
   };
 
-  // Filter current tab dataset by search text
   const getActiveData = () => {
     let list: Driver[] = [];
     if (activeTab === "queue") list = liveWaitingDrivers;
@@ -234,26 +305,25 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     );
   };
 
-  // Table Columns
   const columns = [
     {
       title: "DRIVER",
       key: "driver",
       width: 250,
-      render: (_: any, record: Driver) => {
+      render: (_: unknown, record: Driver) => {
         const name =
           record.full_name ||
           `${record.first_name || ""} ${record.last_name || ""}`.trim() ||
           "Applicant";
         const phone = record.phone_number || "—";
         const driverId = record.t2driver || record.driver_id || record.id || "";
-        const city = record.address?.city || (record as any).city || "—";
+        const city = record.address?.city || (record as { city?: string }).city || "—";
 
         return (
           <div className="flex items-center gap-3">
             <Avatar
               size={40}
-              src={record.profile_pic_url}
+              src={getMediaUrl(record.profile_pic_url || record.profilePicUrl)}
               icon={<UserOutlined />}
               className="bg-blue-600 text-white font-bold flex-shrink-0"
             >
@@ -279,9 +349,12 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     {
       title: "REQUEST STATUS",
       key: "status",
-      width: 180,
-      render: (_: any, record: Driver) => {
+      width: 190,
+      render: (_: unknown, record: Driver) => {
         const driverId = record.driver_id || record.id || "";
+        const waitState =
+          waitStateByDriverId.get(driverId) ||
+          computeDriverWaitState(record, nowMs, thresholds);
         const isScheduled =
           record.onboarding_status === "VIDEO_KYC_SCHEDULED" ||
           Boolean(scheduledDriversMap[driverId]);
@@ -304,19 +377,12 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
 
         if (
           record.onboarding_status === "VIDEO_KYC_PENDING_SCHEDULING" ||
+          waitState.isTimedOut ||
           activeTab === "needs_scheduling"
         ) {
           return (
             <Tag color="orange" icon={<ClockCircleOutlined />} className="font-bold text-xs uppercase">
-              Needs Scheduling (&gt;4m)
-            </Tag>
-          );
-        }
-
-        if (record.onboarding_status === "VIDEO_KYC_RETRYING") {
-          return (
-            <Tag color="warning" className="font-bold text-xs uppercase animate-pulse">
-              Retrying (Attempt 2)
+              Needs Scheduling (&gt;{Math.round(waitState.timeoutSeconds / 60)}m)
             </Tag>
           );
         }
@@ -325,6 +391,14 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
           return (
             <Tag color="processing" className="font-bold text-xs uppercase">
               Call in Progress
+            </Tag>
+          );
+        }
+
+        if (waitState.stage === "retrying") {
+          return (
+            <Tag color="warning" className="font-bold text-xs uppercase animate-pulse">
+              Retrying (Attempt 2)
             </Tag>
           );
         }
@@ -339,8 +413,8 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     {
       title: activeTab === "scheduled" ? "APPOINTMENT TIME" : "ELAPSED WAIT",
       key: "time",
-      width: 200,
-      render: (_: any, record: Driver) => {
+      width: 240,
+      render: (_: unknown, record: Driver) => {
         const driverId = record.driver_id || record.id || "";
         const appointmentInfo = scheduledDriversMap[driverId];
 
@@ -360,12 +434,10 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
           );
         }
 
-        return (
-          <LiveWaitTimer
-            requestedAt={(record as any).kyc_requested_at}
-            createdAt={record.created_at}
-          />
-        );
+        const waitState =
+          waitStateByDriverId.get(driverId) ||
+          computeDriverWaitState(record, nowMs, thresholds);
+        return <LiveWaitTimer waitState={waitState} />;
       },
     },
     {
@@ -373,13 +445,17 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
       key: "actions",
       width: 220,
       align: "right" as const,
-      render: (_: any, record: Driver) => {
+      render: (_: unknown, record: Driver) => {
         const driverId = record.driver_id || record.id || "";
+        const waitState =
+          waitStateByDriverId.get(driverId) ||
+          computeDriverWaitState(record, nowMs, thresholds);
         const isScheduled =
           record.onboarding_status === "VIDEO_KYC_SCHEDULED" ||
           Boolean(scheduledDriversMap[driverId]);
         const isNeedsSchedule =
           record.onboarding_status === "VIDEO_KYC_PENDING_SCHEDULING" ||
+          waitState.isTimedOut ||
           activeTab === "needs_scheduling";
 
         return (
@@ -421,7 +497,7 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
                 className="bg-blue-600 hover:bg-blue-700 font-bold"
                 onClick={() => onJoinCall(record)}
               >
-                Accept & Connect
+                Accept &amp; Connect
               </Button>
             )}
           </Space>
@@ -436,7 +512,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
       <div className="p-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/40">
         {/* Navigation Tabs */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Tab 1: Live Queue */}
           <button
             onClick={() => setActiveTab("queue")}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -457,7 +532,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             />
           </button>
 
-          {/* Tab 2: Needs Scheduling */}
           <button
             onClick={() => setActiveTab("needs_scheduling")}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -467,7 +541,7 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             }`}
           >
             <ClockCircleOutlined />
-            <span>Needs Scheduling (&gt;4m)</span>
+            <span>Needs Scheduling (&gt;{timeoutMins}m)</span>
             <Badge
               count={needsSchedulingDrivers.length}
               style={{
@@ -478,7 +552,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             />
           </button>
 
-          {/* Tab 3: Scheduled Appointments */}
           <button
             onClick={() => setActiveTab("scheduled")}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -499,7 +572,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             />
           </button>
 
-          {/* Tab 4: Call History */}
           <button
             onClick={() => setActiveTab("history")}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -512,7 +584,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             <span>Call History</span>
           </button>
 
-          {/* Tab 5: Admin Availability */}
           <button
             onClick={() => setActiveTab("availability")}
             className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
@@ -522,15 +593,29 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             }`}
           >
             <SettingOutlined />
-            <span>Admin Availability & Slots</span>
+            <span>Admin Availability &amp; Slots</span>
           </button>
         </div>
 
-        {/* Search & Refresh (Only shown on queue/scheduling/scheduled tabs) */}
+        {/* Search, SLA Threshold & Refresh */}
         {(activeTab === "queue" ||
           activeTab === "needs_scheduling" ||
           activeTab === "scheduled") && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeTab !== "scheduled" && (
+              <Tooltip title="Dynamic retry / scheduling escalation thresholds">
+                <Select
+                  size="small"
+                  value={slaPresetKey}
+                  onChange={setSlaPresetKey}
+                  className="w-32"
+                  options={KYC_WAIT_PRESETS.map((p) => ({
+                    label: p.label,
+                    value: p.value,
+                  }))}
+                />
+              </Tooltip>
+            )}
             <Input
               prefix={<SearchOutlined className="text-slate-400" />}
               placeholder="Search driver by name, phone, city..."
@@ -538,14 +623,17 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
               onChange={(e) => setSearchText(e.target.value)}
               allowClear
               size="small"
-              className="w-64"
+              className="w-60"
             />
             {onRefresh && (
               <Tooltip title="Refresh Data">
                 <Button
                   size="small"
                   icon={<ReloadOutlined className={loading ? "animate-spin" : ""} />}
-                  onClick={onRefresh}
+                  onClick={() => {
+                    setNowMs(Date.now());
+                    onRefresh();
+                  }}
                 />
               </Tooltip>
             )}
@@ -555,7 +643,6 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-auto">
-        {/* TAB 1, 2, 3: TABLES */}
         {(activeTab === "queue" ||
           activeTab === "needs_scheduling" ||
           activeTab === "scheduled") && (
@@ -582,7 +669,7 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
                           No drivers currently waiting in the live queue.
                         </span>
                         <p className="text-xs text-slate-400 max-w-sm text-center">
-                          When a driver requests Video KYC on the Driver App, they will appear here with live 2-minute countdowns.
+                          Drivers requesting Video KYC appear here with live countdowns and automatically escalate to Needs Scheduling after {timeoutMins} minutes.
                         </p>
                       </div>
                     ) : activeTab === "needs_scheduling" ? (
@@ -591,7 +678,7 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
                           No pending scheduling requests.
                         </span>
                         <p className="text-xs text-slate-400 max-w-sm text-center">
-                          Drivers whose live wait reaches 4 minutes without connection automatically move here for appointment slot booking.
+                          Drivers whose live wait reaches {timeoutMins} minutes without connection automatically move here for appointment slot booking.
                         </p>
                       </div>
                     ) : (
@@ -608,10 +695,8 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
           />
         )}
 
-        {/* TAB 4: CALL HISTORY */}
         {activeTab === "history" && <VideoKycCallHistorySection />}
 
-        {/* TAB 5: ADMIN AVAILABILITY */}
         {activeTab === "availability" && (
           <AdminAvailabilityManager
             slots={timeSlots}

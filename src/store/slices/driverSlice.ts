@@ -121,6 +121,30 @@ export interface Driver {
     elite: boolean;
     premium: boolean;
   };
+  ride_wallet?: {
+    available_balance: number | string;
+    total_credited: number | string;
+    total_deducted: number | string;
+    last_recharge_at: string | null;
+  };
+  video_kyc?: {
+    session_id?: string;
+    status?: string;
+    remarks?: string;
+    started_at?: string | null;
+    ended_at?: string | null;
+    updated_at?: string | null;
+  } | null;
+  driving_test?: {
+    session_id?: string;
+    status?: string;
+    drive_score?: number | null;
+    auto_verdict?: string | null;
+    admin_decision?: string | null;
+    completed_at?: string | null;
+    reviewed_at?: string | null;
+    updated_at?: string | null;
+  } | null;
 }
 
 export interface ExtractedData {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import AgoraRTC, {
   type IAgoraRTCClient,
   type ICameraVideoTrack,
@@ -21,6 +21,7 @@ import {
   Checkbox,
   Popconfirm,
   Badge,
+  Tooltip,
 } from "antd";
 import {
   VideoCameraOutlined,
@@ -32,17 +33,41 @@ import {
   PhoneOutlined,
   IdcardOutlined,
   CameraOutlined,
+  SoundOutlined,
+  CalendarOutlined,
+  ReloadOutlined,
+  WifiOutlined,
+  BellOutlined,
 } from "@ant-design/icons";
 import axiosIns from "../../api/axios";
 import { logger } from "../../utils/logger";
+import { useSocket } from "../../hooks/useSocket";
+import { getMediaUrl } from "../DriverDetails/DriverDetails";
+import { kycCallAudio } from "../../utils/kycCallAudio";
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
+
+export type KycCallDirection = "ADMIN_TO_DRIVER" | "DRIVER_TO_ADMIN";
+
+export type KycCallStatus =
+  | "INITIATING"
+  | "RINGING"
+  | "CONNECTING"
+  | "CONNECTED"
+  | "DECLINED"
+  | "NO_ANSWER"
+  | "BUSY"
+  | "ERROR";
 
 export interface KycSessionData {
   sessionId: string;
   driverId: string;
   channelName: string;
+  callDirection?: KycCallDirection;
+  t2driver?: string;
+  pushSent?: boolean;
+  timeoutSeconds?: number;
   driver?: {
     id: string;
     first_name: string;
@@ -59,6 +84,7 @@ export interface KycSessionData {
     status: string;
   }>;
   token?: string;
+  adminToken?: string;
   adminUid?: number;
 }
 
@@ -67,6 +93,8 @@ interface VideoKycModalProps {
   sessionData: KycSessionData | null;
   onClose: () => void;
   onSessionComplete?: (status: "APPROVED" | "REJECTED") => void;
+  onRetryCall?: () => void;
+  onRequestSchedule?: () => void;
 }
 
 const QUICK_PROMPTS = [
@@ -89,12 +117,24 @@ const REJECTION_REASONS = [
   "Tampered or suspicious document",
 ];
 
+const DEFAULT_RING_TIMEOUT_SEC = 45;
+
 const VideoKycModal: React.FC<VideoKycModalProps> = ({
   open,
   sessionData,
   onClose,
   onSessionComplete,
+  onRetryCall,
+  onRequestSchedule,
 }) => {
+  const { socket } = useSocket();
+
+  const [callStatus, setCallStatus] = useState<KycCallStatus>("INITIATING");
+  const [statusMessage, setStatusMessage] = useState<string>("");
+  const [ringRemainingSec, setRingRemainingSec] = useState<number>(DEFAULT_RING_TIMEOUT_SEC);
+  const [ringbackMuted, setRingbackMuted] = useState<boolean>(false);
+  const [networkQuality, setNetworkQuality] = useState<"good" | "fair" | "poor">("good");
+
   const [isJoined, setIsJoined] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
   const [isVideoMuted, setIsVideoMuted] = useState(false);
@@ -120,17 +160,25 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
   const callSeqRef = useRef<number>(0);
   const isConnectingRef = useRef<boolean>(false);
   const isJoinedRef = useRef<boolean>(false);
+  const callStatusRef = useRef<KycCallStatus>("INITIATING");
+  const remoteJoinedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    callStatusRef.current = callStatus;
+  }, [callStatus]);
 
   const agoraAppId = import.meta.env.VITE_AGORA_APP_ID || "41cadf2ab272451eb97b6b3915f3e016";
+  const callDirection: KycCallDirection = sessionData?.callDirection || "DRIVER_TO_ADMIN";
+  const ringTimeoutTotal = sessionData?.timeoutSeconds || DEFAULT_RING_TIMEOUT_SEC;
 
   // Comprehensive Agora cleanup — kills all tracks, hardware access & subscriptions
-  const cleanupAgora = async () => {
-    // Invalidate any in-flight startCall sequence immediately
+  const cleanupAgora = useCallback(async () => {
+    kycCallAudio.stop();
     callSeqRef.current++;
     isConnectingRef.current = false;
     isJoinedRef.current = false;
+    remoteJoinedRef.current = false;
 
-    // 1. Capture and nullify track and client refs immediately
     const audioTrack = localAudioTrackRef.current;
     const videoTrack = localVideoTrackRef.current;
     const client = clientRef.current;
@@ -139,14 +187,18 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
     localVideoTrackRef.current = null;
     clientRef.current = null;
 
-    // 2. Unpublish from Agora room
     if (client) {
       try {
-        const tracksToUnpublish = [audioTrack, videoTrack].filter(Boolean) as (IMicrophoneAudioTrack | ICameraVideoTrack)[];
+        const tracksToUnpublish = [audioTrack, videoTrack].filter(Boolean) as (
+          | IMicrophoneAudioTrack
+          | ICameraVideoTrack
+        )[];
         if (tracksToUnpublish.length > 0) {
           await client.unpublish(tracksToUnpublish).catch(() => {});
         }
-      } catch (_) {}
+      } catch {
+        // ignore
+      }
 
       try {
         if (client.connectionState === "CONNECTED" || client.connectionState === "CONNECTING") {
@@ -158,10 +210,11 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
 
       try {
         client.removeAllListeners();
-      } catch (_) {}
+      } catch {
+        // ignore
+      }
     }
 
-    // 3. Stop and close physical camera & microphone hardware streams
     if (audioTrack) {
       try {
         audioTrack.stop();
@@ -180,53 +233,72 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       }
     }
 
-    // 4. Stop remote streams
-    if (remoteUser?.videoTrack) {
-      try { remoteUser.videoTrack.stop(); } catch (_) {}
-    }
-    if (remoteUser?.audioTrack) {
-      try { remoteUser.audioTrack.stop(); } catch (_) {}
-    }
-    setRemoteUser(null);
+    setRemoteUser((prev) => {
+      try {
+        prev?.videoTrack?.stop();
+        prev?.audioTrack?.stop();
+      } catch {
+        // ignore
+      }
+      return null;
+    });
 
     setIsJoined(false);
-  };
+  }, []);
 
   // Join Agora Channel with abort checks at every async step
-  const startCall = async () => {
+  const startCall = useCallback(async () => {
     if (!sessionData || !open || isConnectingRef.current || isJoinedRef.current) return;
 
     const currentCallSeq = ++callSeqRef.current;
     isConnectingRef.current = true;
+    remoteJoinedRef.current = false;
     setIsSubmitting(true);
+    setStatusMessage("");
+    setRingRemainingSec(ringTimeoutTotal);
+    setCallStatus(callDirection === "ADMIN_TO_DRIVER" ? "RINGING" : "CONNECTING");
 
     try {
-      // Clean up previous client if lingering
       if (clientRef.current) {
         await cleanupAgora();
       }
 
       if (callSeqRef.current !== currentCallSeq || !open) return;
 
-      // 1. Accept KYC session on backend to get Agora token
-      const acceptRes = await axiosIns.post(`/api/kyc/video/accept/${sessionData.sessionId}`);
-      const { channelName, adminToken, adminUid } = acceptRes.data?.data || acceptRes.data || {};
+      let channelToUse = sessionData.channelName;
+      let tokenToUse = sessionData.adminToken || sessionData.token;
+      let uidToUse: number | null = sessionData.adminUid ?? null;
 
-      // Aborted if user closed or hung up during network request
+      // For inbound driver requests (or outbound calls where token wasn't issued upfront), call /accept
+      if (callDirection === "DRIVER_TO_ADMIN" || !tokenToUse || !channelToUse) {
+        const acceptRes = await axiosIns.post(`/api/kyc/video/accept/${sessionData.sessionId}`);
+        const acceptData = acceptRes.data?.data || acceptRes.data || {};
+        channelToUse = acceptData.channelName || channelToUse;
+        tokenToUse = acceptData.adminToken || acceptData.token || tokenToUse;
+        uidToUse = acceptData.adminUid ?? uidToUse;
+      }
+
       if (callSeqRef.current !== currentCallSeq || !open) return;
 
-      const tokenToUse = adminToken || sessionData.token;
-      const channelToUse = channelName || sessionData.channelName;
-      // Unique random 6-digit UID prevents UID_CONFLICT
-      const uidToUse = adminUid || Math.floor(100000 + Math.random() * 900000);
+      if (!channelToUse) {
+        throw new Error("Missing Agora channel name for Video KYC session.");
+      }
 
-      // 2. Initialize Agora Client
       const client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
       clientRef.current = client;
 
-      // Listen for remote driver stream
+      client.on("user-joined", () => {
+        if (callSeqRef.current !== currentCallSeq) return;
+        remoteJoinedRef.current = true;
+        kycCallAudio.stop();
+        setCallStatus("CONNECTED");
+      });
+
       client.on("user-published", async (user, mediaType) => {
         if (callSeqRef.current !== currentCallSeq) return;
+        remoteJoinedRef.current = true;
+        kycCallAudio.stop();
+        setCallStatus("CONNECTED");
         await client.subscribe(user, mediaType);
         logger.info(`[Agora] Subscribed to remote driver ${user.uid} (${mediaType})`);
 
@@ -236,7 +308,7 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
             if (remoteContainerRef.current && callSeqRef.current === currentCallSeq) {
               user.videoTrack?.play(remoteContainerRef.current);
             }
-          }, 300);
+          }, 200);
         }
         if (mediaType === "audio") {
           user.audioTrack?.play();
@@ -253,25 +325,44 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       client.on("user-left", (user) => {
         logger.info(`[Agora] Driver ${user.uid} left call`);
         setRemoteUser(null);
-        message.warning("Driver disconnected from the video room");
+        if (callStatusRef.current === "CONNECTED") {
+          message.warning("Driver disconnected from the video room");
+        }
       });
 
-      // Join Agora channel
-      await client.join(agoraAppId, channelToUse, tokenToUse, uidToUse);
+      client.on("network-quality", (stats) => {
+        const worst = Math.max(stats.downlinkNetworkQuality, stats.uplinkNetworkQuality);
+        if (worst >= 4) setNetworkQuality("poor");
+        else if (worst >= 3) setNetworkQuality("fair");
+        else setNetworkQuality("good");
+      });
 
-      // Check if aborted during join
+      client.on("token-privilege-will-expire", async () => {
+        try {
+          const renewRes = await axiosIns.post(
+            `/api/kyc/video/token/renew/${sessionData.sessionId}`,
+          );
+          const renewedToken = renewRes.data?.data?.adminToken || renewRes.data?.adminToken;
+          if (renewedToken) {
+            await client.renewToken(renewedToken);
+          }
+        } catch (err) {
+          logger.warn("[VideoKycModal] Token renew skipped/failed:", err);
+        }
+      });
+
+      await client.join(agoraAppId, channelToUse, tokenToUse || null, uidToUse);
+
       if (callSeqRef.current !== currentCallSeq || !open) {
         await client.leave().catch(() => {});
         return;
       }
 
-      // Create Admin camera & mic tracks
       const audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
       const videoTrack = await AgoraRTC.createCameraVideoTrack({
         encoderConfig: "480p_1",
       });
 
-      // CRITICAL CHECK: Did user click Hang Up / Close while camera permission was prompting?
       if (callSeqRef.current !== currentCallSeq || !open) {
         audioTrack.stop();
         audioTrack.close();
@@ -284,12 +375,10 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       localAudioTrackRef.current = audioTrack;
       localVideoTrackRef.current = videoTrack;
 
-      // Play local preview in PiP
       if (localContainerRef.current) {
         videoTrack.play(localContainerRef.current);
       }
 
-      // Publish tracks to channel
       await client.publish([audioTrack, videoTrack]);
 
       if (callSeqRef.current !== currentCallSeq || !open) {
@@ -299,11 +388,21 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
 
       isJoinedRef.current = true;
       setIsJoined(true);
-      message.success("Connected to Live Video KYC room!");
-    } catch (err: any) {
+
+      if (remoteJoinedRef.current || callDirection === "DRIVER_TO_ADMIN") {
+        setCallStatus("CONNECTED");
+        message.success("Connected to Live Video KYC room!");
+      } else {
+        setCallStatus("RINGING");
+      }
+    } catch (err: unknown) {
       if (callSeqRef.current === currentCallSeq) {
         logger.error("[VideoKycModal] Failed to join call:", err);
-        message.error(err?.response?.data?.message || err.message || "Could not start video call");
+        const errObj = err as { response?: { data?: { message?: string } }; message?: string };
+        const msg = errObj?.response?.data?.message || errObj?.message || "Could not start video call";
+        setStatusMessage(msg);
+        setCallStatus("ERROR");
+        message.error(msg);
         await cleanupAgora();
       }
     } finally {
@@ -312,29 +411,197 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
         setIsSubmitting(false);
       }
     }
-  };
+  }, [sessionData, open, callDirection, ringTimeoutTotal, agoraAppId, cleanupAgora]);
 
+  const startCallRef = useRef(startCall);
   useEffect(() => {
-    if (open && sessionData) {
-      startCall();
+    startCallRef.current = startCall;
+  }, [startCall]);
+
+  const activeSessionId = sessionData?.sessionId;
+  useEffect(() => {
+    if (open && activeSessionId) {
+      startCallRef.current();
     }
     return () => {
       cleanupAgora();
     };
-  }, [open, sessionData?.sessionId]);
+  }, [open, activeSessionId, cleanupAgora]);
+
+  // Manage ringback audio and 45s no-answer timeout for ADMIN_TO_DRIVER outbound ringing
+  useEffect(() => {
+    if (!open || callDirection !== "ADMIN_TO_DRIVER" || callStatus !== "RINGING" || remoteUser) {
+      kycCallAudio.stop();
+      return undefined;
+    }
+
+    kycCallAudio.setMuted(ringbackMuted);
+    kycCallAudio.start("ringback");
+
+    const interval = window.setInterval(() => {
+      setRingRemainingSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(interval);
+      kycCallAudio.stop();
+    };
+  }, [open, callDirection, callStatus, remoteUser, ringbackMuted]);
+
+  // Auto-timeout when outbound ringing hits 0s without driver answer
+  useEffect(() => {
+    if (
+      !open ||
+      callDirection !== "ADMIN_TO_DRIVER" ||
+      callStatus !== "RINGING" ||
+      ringRemainingSec > 0 ||
+      remoteUser
+    ) {
+      return;
+    }
+
+    const handleTimeout = async () => {
+      if (sessionData?.sessionId) {
+        await axiosIns
+          .post(`/api/kyc/video/cancel/${sessionData.sessionId}`, {
+            driverId: sessionData.driverId,
+            action: "TIMEOUT",
+          })
+          .catch(() => {});
+      }
+      await cleanupAgora();
+      setCallStatus("NO_ANSWER");
+      setStatusMessage("Driver did not answer within the ring window.");
+    };
+
+    handleTimeout();
+  }, [open, callDirection, callStatus, ringRemainingSec, remoteUser, sessionData, cleanupAgora]);
+
+  // Socket.IO signaling listeners for driver accept / decline / busy / timeout
+  useEffect(() => {
+    if (!socket || !open || !sessionData?.sessionId) return;
+    const activeSessionId = sessionData.sessionId;
+
+    const matchesSession = (payload: { sessionId?: string }) =>
+      !payload?.sessionId || payload.sessionId === activeSessionId;
+
+    const onAccepted = (payload: { sessionId?: string }) => {
+      if (!matchesSession(payload)) return;
+      remoteJoinedRef.current = true;
+      kycCallAudio.stop();
+      setCallStatus("CONNECTED");
+      message.success("Driver answered the Video KYC call!");
+    };
+
+    const onDeclined = async (payload: { sessionId?: string; reason?: string }) => {
+      if (!matchesSession(payload)) return;
+      await cleanupAgora();
+      setCallStatus("DECLINED");
+      setStatusMessage(payload?.reason || "Driver declined the incoming Video KYC call.");
+    };
+
+    const onBusy = async (payload: { sessionId?: string }) => {
+      if (!matchesSession(payload)) return;
+      await cleanupAgora();
+      setCallStatus("BUSY");
+      setStatusMessage("Driver is currently busy on another call or unavailable.");
+    };
+
+    const onTimeout = async (payload: { sessionId?: string }) => {
+      if (!matchesSession(payload)) return;
+      await cleanupAgora();
+      setCallStatus("NO_ANSWER");
+      setStatusMessage("No answer from driver's phone.");
+    };
+
+    const acceptEvents = [
+      "VIDEO_KYC_CALL_ACCEPTED",
+      "DRIVER_VIDEO_KYC_ACCEPTED",
+      "ADMIN_VIDEO_KYC_DRIVER_JOINED",
+    ];
+    const declineEvents = [
+      "VIDEO_KYC_CALL_DECLINED",
+      "DRIVER_VIDEO_KYC_DECLINED",
+      "ADMIN_VIDEO_KYC_DECLINED",
+    ];
+    const busyEvents = ["VIDEO_KYC_DRIVER_BUSY", "DRIVER_VIDEO_KYC_BUSY"];
+    const timeoutEvents = [
+      "VIDEO_KYC_CALL_TIMEOUT",
+      "ADMIN_VIDEO_KYC_NO_ANSWER",
+      "ADMIN_VIDEO_KYC_CANCELLED",
+    ];
+
+    acceptEvents.forEach((ev) => socket.on(ev, onAccepted));
+    declineEvents.forEach((ev) => socket.on(ev, onDeclined));
+    busyEvents.forEach((ev) => socket.on(ev, onBusy));
+    timeoutEvents.forEach((ev) => socket.on(ev, onTimeout));
+
+    return () => {
+      acceptEvents.forEach((ev) => socket.off(ev, onAccepted));
+      declineEvents.forEach((ev) => socket.off(ev, onDeclined));
+      busyEvents.forEach((ev) => socket.off(ev, onBusy));
+      timeoutEvents.forEach((ev) => socket.off(ev, onTimeout));
+    };
+  }, [socket, open, sessionData?.sessionId, cleanupAgora]);
+
+  // Cancel active/ringing session cleanly if browser tab is closed
+  useEffect(() => {
+    if (!open || !sessionData?.sessionId) return;
+
+    const handlePageExit = () => {
+      if (!isJoinedRef.current && callStatusRef.current !== "RINGING") return;
+      const base = (import.meta.env.VITE_BACKEND_URL || "").replace(/\/$/, "");
+      const url = `${base}/api/kyc/video/cancel/${sessionData.sessionId}`;
+      const token = localStorage.getItem("accessToken");
+      try {
+        fetch(url, {
+          method: "POST",
+          keepalive: true,
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            driverId: sessionData.driverId,
+            action: "HANGUP",
+          }),
+        }).catch(() => {});
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener("beforeunload", handlePageExit);
+    window.addEventListener("pagehide", handlePageExit);
+    return () => {
+      window.removeEventListener("beforeunload", handlePageExit);
+      window.removeEventListener("pagehide", handlePageExit);
+    };
+  }, [open, sessionData?.sessionId, sessionData?.driverId]);
 
   // Handle Hang Up - End call cleanly, notify backend and driver app
   const handleHangUp = async () => {
     try {
       setIsSubmitting(true);
-      if (sessionData?.sessionId) {
-        // Inform backend and driver that officer ended the session
-        await axiosIns.post(`/api/kyc/video/cancel/${sessionData.sessionId}`, {
-          driverId: sessionData.driverId,
-          action: "HANGUP",
-        }).catch((err) => {
-          logger.warn("[VideoKycModal] Cancel request failed:", err);
-        });
+      if (
+        sessionData?.sessionId &&
+        (callStatus === "RINGING" || callStatus === "CONNECTED" || callStatus === "CONNECTING" || isJoined)
+      ) {
+        await axiosIns
+          .post(`/api/kyc/video/cancel/${sessionData.sessionId}`, {
+            driverId: sessionData.driverId,
+            action: "HANGUP",
+          })
+          .catch((err) => {
+            logger.warn("[VideoKycModal] Cancel request failed:", err);
+          });
       }
     } finally {
       await cleanupAgora();
@@ -370,7 +637,7 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       });
       message.info(`Sent instruction: "${text.trim()}"`);
       setCustomPrompt("");
-    } catch (err: any) {
+    } catch {
       message.error("Failed to send instruction to driver");
     }
   };
@@ -388,8 +655,9 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       await cleanupAgora();
       onSessionComplete?.("APPROVED");
       onClose();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || "Failed to approve KYC");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      message.error(msg || "Failed to approve KYC");
     } finally {
       setIsSubmitting(false);
     }
@@ -415,8 +683,9 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
       await cleanupAgora();
       onSessionComplete?.("REJECTED");
       onClose();
-    } catch (err: any) {
-      message.error(err?.response?.data?.message || "Failed to submit rejection");
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      message.error(msg || "Failed to submit rejection");
     } finally {
       setIsSubmitting(false);
     }
@@ -424,19 +693,54 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
 
   const driver = sessionData?.driver;
   const docs = sessionData?.documents || [];
+  const isTerminalCallIssue =
+    callStatus === "DECLINED" ||
+    callStatus === "NO_ANSWER" ||
+    callStatus === "BUSY" ||
+    callStatus === "ERROR";
+  const isRingingOutbound =
+    callDirection === "ADMIN_TO_DRIVER" && callStatus === "RINGING" && !remoteUser;
+
+  const badgeStatus =
+    callStatus === "CONNECTED" && remoteUser
+      ? "success"
+      : isTerminalCallIssue
+        ? "error"
+        : "processing";
+  const badgeText =
+    callStatus === "CONNECTED" && remoteUser
+      ? "LIVE"
+      : callStatus === "RINGING"
+        ? `RINGING (${ringRemainingSec}s)`
+        : callStatus;
 
   return (
     <>
       <Modal
         open={open}
         title={
-          <div className="flex items-center justify-between pr-8">
+          <div className="flex items-center justify-between pr-8 flex-wrap gap-2">
             <Space>
               <VideoCameraOutlined className="text-blue-500 text-lg" />
               <Title level={4} style={{ margin: 0 }}>
                 Live Video KYC Verification
               </Title>
-              <Badge status={isJoined ? "success" : "processing"} text={isJoined ? "LIVE" : "CONNECTING"} />
+              <Badge status={badgeStatus} text={badgeText} />
+              {isJoined && (
+                <Tag
+                  icon={<WifiOutlined />}
+                  color={
+                    networkQuality === "good"
+                      ? "green"
+                      : networkQuality === "fair"
+                        ? "orange"
+                        : "red"
+                  }
+                  className="m-0 text-[11px]"
+                >
+                  {networkQuality.toUpperCase()}
+                </Tag>
+              )}
             </Space>
             {driver && (
               <Tag color="blue" className="text-xs">
@@ -456,27 +760,112 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
             {/* LEFT COLUMN: LIVE VIDEO STREAM */}
             <Col xs={24} lg={14}>
               <div className="bg-slate-900 rounded-xl overflow-hidden relative shadow-lg flex flex-col justify-between h-[480px]">
-                {/* Remote Driver Video Container - dedicated Agora mount target */}
+                {/* Remote Driver Video Container */}
                 <div
                   ref={remoteContainerRef}
                   id="agora-remote-video"
                   className="w-full h-full absolute inset-0 bg-black"
                 />
 
-                {/* Waiting Placeholder Overlay - cleanly separated from Agora container */}
-                {!remoteUser && (
-                  <div className="w-full h-full absolute inset-0 flex items-center justify-center bg-black/90 z-10 pointer-events-none">
-                    <div className="text-center text-slate-400 p-6">
-                      <div className="animate-pulse mb-3">
-                        <VideoCameraOutlined style={{ fontSize: 48, color: "#64748b" }} />
+                {/* Waiting / Ringing / Terminal Overlay */}
+                {(!remoteUser || isTerminalCallIssue) && (
+                  <div className="w-full h-full absolute inset-0 flex items-center justify-center bg-slate-950/90 z-10 p-6">
+                    {isTerminalCallIssue ? (
+                      <div className="text-center max-w-md space-y-4">
+                        <CloseCircleOutlined className="text-5xl text-rose-500" />
+                        <div>
+                          <Text className="text-white font-bold block text-lg">
+                            {callStatus === "DECLINED"
+                              ? "Call Declined by Driver"
+                              : callStatus === "BUSY"
+                                ? "Driver is Unavailable / Busy"
+                                : callStatus === "NO_ANSWER"
+                                  ? "No Answer on Driver's Phone"
+                                  : "Unable to Connect Video Call"}
+                          </Text>
+                          <Text className="text-slate-400 text-xs mt-1 block">
+                            {statusMessage || "The driver could not join this Video KYC session."}
+                          </Text>
+                        </div>
+                        <Space wrap className="justify-center">
+                          <Button
+                            type="primary"
+                            icon={<ReloadOutlined />}
+                            onClick={() => {
+                              if (onRetryCall) onRetryCall();
+                              else startCall();
+                            }}
+                          >
+                            Retry Call
+                          </Button>
+                          {onRequestSchedule && (
+                            <Button
+                              icon={<CalendarOutlined />}
+                              onClick={() => {
+                                onClose();
+                                onRequestSchedule();
+                              }}
+                              className="bg-amber-600 text-white border-0 hover:bg-amber-500"
+                            >
+                              Schedule Appointment
+                            </Button>
+                          )}
+                          <Button onClick={onClose}>Close</Button>
+                        </Space>
                       </div>
-                      <Text className="text-slate-300 font-semibold block text-base">
-                        Waiting for Driver to connect camera...
-                      </Text>
-                      <Text className="text-slate-500 text-xs mt-1 block">
-                        Channel: {sessionData?.channelName}
-                      </Text>
-                    </div>
+                    ) : isRingingOutbound ? (
+                      <div className="text-center max-w-md space-y-4">
+                        <div className="relative inline-flex items-center justify-center">
+                          <span className="animate-ping absolute inline-flex h-20 w-20 rounded-full bg-blue-500/30" />
+                          <div className="w-16 h-16 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg shadow-blue-600/40">
+                            <PhoneOutlined className="text-2xl animate-pulse" />
+                          </div>
+                        </div>
+                        <div>
+                          <Text className="text-white font-bold block text-lg">
+                            Ringing {driver?.first_name || "Driver"}&apos;s Phone...
+                          </Text>
+                          <Text className="text-slate-300 text-xs mt-1 block">
+                            High-priority push &amp; live call alert sent • Auto-timeout in{" "}
+                            <span className="font-mono font-bold text-amber-300">
+                              {ringRemainingSec}s
+                            </span>
+                          </Text>
+                          <div className="mt-2 flex items-center justify-center gap-2">
+                            <Tag icon={<BellOutlined />} color="processing" className="m-0 text-[11px]">
+                              {sessionData?.pushSent === false
+                                ? "Socket Ring Sent"
+                                : "Push & Socket Ring Sent"}
+                            </Tag>
+                            <Tooltip title={ringbackMuted ? "Unmute Ringback" : "Mute Ringback"}>
+                              <Button
+                                size="small"
+                                icon={ringbackMuted ? <AudioMutedOutlined /> : <SoundOutlined />}
+                                onClick={() => {
+                                  const next = !ringbackMuted;
+                                  setRingbackMuted(next);
+                                  kycCallAudio.setMuted(next);
+                                }}
+                              >
+                                {ringbackMuted ? "Muted" : "Ringback On"}
+                              </Button>
+                            </Tooltip>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-center text-slate-400">
+                        <div className="animate-pulse mb-3">
+                          <VideoCameraOutlined style={{ fontSize: 48, color: "#64748b" }} />
+                        </div>
+                        <Text className="text-slate-300 font-semibold block text-base">
+                          Waiting for Driver to connect camera...
+                        </Text>
+                        <Text className="text-slate-500 text-xs mt-1 block">
+                          Channel: {sessionData?.channelName}
+                        </Text>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -487,10 +876,12 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                       <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
                     </span>
-                    <Text className="text-white text-xs font-medium">Driver Feed (Live)</Text>
+                    <Text className="text-white text-xs font-medium">
+                      {remoteUser ? "Driver Feed (Live)" : isRingingOutbound ? "Calling Driver" : "Waiting"}
+                    </Text>
                   </Space>
                   <Tag color="cyan" className="m-0 text-xs">
-                    Session: {sessionData?.sessionId}
+                    Session: {sessionData?.sessionId?.substring(0, 12)}
                   </Tag>
                 </div>
 
@@ -503,7 +894,7 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                 </div>
 
                 {/* Bottom Control Bar */}
-                <div className="relative z-10 p-3 bg-gradient-to-t from-black/80 to-transparent flex items-center justify-between">
+                <div className="relative z-20 p-3 bg-gradient-to-t from-black/80 to-transparent flex items-center justify-between">
                   <Space>
                     <Button
                       shape="circle"
@@ -526,18 +917,24 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                   </Space>
 
                   <Space>
-                    <Popconfirm
-                      title="End Live Verification Call?"
-                      description="Are you sure you want to hang up this session?"
-                      onConfirm={handleHangUp}
-                      okText="Hang Up"
-                      cancelText="Cancel"
-                      okButtonProps={{ danger: true, loading: isSubmitting }}
-                    >
-                      <Button danger type="primary" loading={isSubmitting}>
-                        Hang Up
+                    {isRingingOutbound ? (
+                      <Button danger type="primary" loading={isSubmitting} onClick={handleHangUp}>
+                        Cancel Call
                       </Button>
-                    </Popconfirm>
+                    ) : (
+                      <Popconfirm
+                        title="End Live Verification Call?"
+                        description="Are you sure you want to hang up this session?"
+                        onConfirm={handleHangUp}
+                        okText="Hang Up"
+                        cancelText="Cancel"
+                        okButtonProps={{ danger: true, loading: isSubmitting }}
+                      >
+                        <Button danger type="primary" loading={isSubmitting}>
+                          Hang Up
+                        </Button>
+                      </Popconfirm>
+                    )}
                   </Space>
                 </div>
               </div>
@@ -587,18 +984,17 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                 title={
                   <div className="flex items-center gap-2">
                     <IdcardOutlined className="text-blue-500" />
-                    <span>Uploaded Documents & Cross-Check</span>
+                    <span>Uploaded Documents &amp; Cross-Check</span>
                   </div>
                 }
                 className="h-[480px] flex flex-col"
-                bodyStyle={{ flex: 1, overflowY: "auto", padding: "12px" }}
+                styles={{ body: { flex: 1, overflowY: "auto", padding: "12px" } }}
               >
-                {/* Driver Summary Card */}
                 {driver && (
                   <div className="flex items-center gap-3 p-2.5 bg-slate-50 dark:bg-slate-800 rounded-lg mb-3 border border-slate-200 dark:border-slate-700">
                     {driver.profile_pic_url ? (
                       <Image
-                        src={driver.profile_pic_url}
+                        src={getMediaUrl(driver.profile_pic_url)}
                         width={48}
                         height={48}
                         className="rounded-full object-cover"
@@ -619,7 +1015,6 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                   </div>
                 )}
 
-                {/* Documents Tabs */}
                 {docs.length === 0 ? (
                   <div className="text-center py-10 text-slate-400">
                     <IdcardOutlined style={{ fontSize: 32 }} />
@@ -639,14 +1034,17 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                         <div className="flex flex-col items-center gap-2 pt-1">
                           <div className="w-full h-56 bg-slate-100 dark:bg-slate-900 rounded-lg overflow-hidden flex items-center justify-center border border-slate-200 dark:border-slate-700">
                             <Image
-                              src={doc.document_url}
+                              src={getMediaUrl(doc.document_url)}
                               alt={doc.document_type}
                               style={{ maxHeight: 220, objectFit: "contain" }}
                             />
                           </div>
                           <div className="w-full flex items-center justify-between text-xs px-1">
                             <Text type="secondary">
-                              Doc No: <strong className="text-slate-700 dark:text-slate-200">{doc.document_number || "N/A"}</strong>
+                              Doc No:{" "}
+                              <strong className="text-slate-700 dark:text-slate-200">
+                                {doc.document_number || "N/A"}
+                              </strong>
                             </Text>
                             <Tag color={doc.status === "approved" ? "green" : "orange"} className="m-0">
                               {doc.status}
@@ -692,7 +1090,7 @@ const VideoKycModal: React.FC<VideoKycModalProps> = ({
                       icon={<CheckCircleOutlined />}
                       loading={isSubmitting}
                     >
-                      Approve & Verify
+                      Approve &amp; Verify
                     </Button>
                   </Popconfirm>
                 </Space>
