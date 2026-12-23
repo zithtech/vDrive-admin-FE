@@ -1,22 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
-import { IoMdRefresh } from "react-icons/io";
-import { Users } from "lucide-react";
-import {
-  TeamOutlined,
-  CloseCircleOutlined,
-  SearchOutlined,
-  CheckCircleOutlined,
-  MinusCircleOutlined,
-  StopOutlined,
-} from "@ant-design/icons";
-import { Button, Select, DatePicker, Spin } from "antd";
+import { Users, RefreshCw, X } from "lucide-react";
+import { Button, Select, DatePicker, Spin, Pagination, Tooltip } from "antd";
 import { useDispatch, useSelector } from "react-redux";
+import dayjs from "dayjs";
 import type { AppDispatch, RootState } from "../store";
 import { fetchCustomers } from "../store/slices/customerSlice";
 import CustomerTable from "../components/CustomerTable/CustomerTable";
-import dayjs from "dayjs";
 import CustomerStats from "../components/Customers/CustomerStats";
-import { Pagination } from "antd";
+import { PageHeader, SearchInput, SegmentedTabs } from "../components/ui";
 
 export type CustomerStatus = "active" | "inactive" | "suspended" | "blocked";
 
@@ -123,6 +114,7 @@ const Customers = () => {
   }, [currentView, allCustomers, activeCustomers, inactiveCustomers, restrictedCustomers]);
 
   const applyFilters = (values: Partial<Filters>) => {
+    setCurrentPage(1);
     setFilters((prev) => ({ ...prev, ...values }));
   };
 
@@ -131,286 +123,124 @@ const Customers = () => {
     filters.updated_at ||
     filters.created_at;
 
-  const ViewItem = ({ icon, label, count, isActive, onClick, activeColorClass = "text-blue-600 dark:text-blue-400", bgActiveColorClass = "bg-blue-50/80 dark:bg-blue-500/10", badgeColorClass = "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300" }: any) => (
-    <div
-      onClick={onClick}
-      className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${isActive
-        ? `${bgActiveColorClass} ${activeColorClass} font-bold`
-        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-        }`}
-    >
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-xs">{icon}</span>
-        <span>{label}</span>
-      </div>
-      <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${isActive
-        ? badgeColorClass
-        : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-        }`}>
-        {count}
-      </span>
-    </div>
-  );
-
-  const TableSection = ({
-    data,
-    flexClass = "flex-1",
-    extraClasses = "",
-  }: any) => (
-    <div
-      className={`${flexClass} flex flex-col min-h-[400px] bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700 overflow-hidden ${extraClasses}`}
-    >
-      <div className="flex-grow overflow-hidden">
-        <CustomerTable
-          data={data}
-          isSuperAdmin={isSuperAdmin}
-          currentPage={currentPage}
-          pageSize={pageSize}
-          onPageChange={(page, size) => {
-            setCurrentPage(page);
-            setPageSize(size);
-          }}
-        />
-      </div>
-    </div>
-  );
+  const rangeStart = displayedData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0;
+  const rangeEnd = Math.min(currentPage * pageSize, displayedData.length);
 
   return (
-    <>
-      <style>
-        {`
-          .premium-select-sidebar.ant-select .ant-select-selector,
-          .premium-range-picker-sidebar.ant-picker {
-            border-radius: 8px !important;
-            border-color: #cbd5e1 !important;
-          }
-          .dark .premium-select-sidebar.ant-select,
-          .dark .premium-select-sidebar.ant-select .ant-select-selector,
-          .dark .premium-select-sidebar.ant-select-multiple .ant-select-selector,
-          .dark .premium-select-sidebar .ant-select-selector,
-          .dark .premium-range-picker-sidebar.ant-picker {
-            border-color: #334155 !important;
-            background-color: #0f172a !important;
-            background: #0f172a !important;
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-range-picker-sidebar.ant-picker .ant-picker-input > input,
-          .dark .premium-range-picker-sidebar.ant-picker .ant-picker-separator {
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-select-sidebar.ant-select .ant-select-selection-item {
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-select-sidebar.ant-select .ant-select-selection-placeholder {
-            color: #64748b !important;
-          }
-        `}
-      </style>
-      <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-        {/* Top Navbar */}
-        <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0">
-          {/* Title & Description */}
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-              <Users size={16} strokeWidth={2.5} />
-            </div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Riders</h1>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">View and manage rider data</p>
-          </div>
-
-          {/* Search Bar */}
-          <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-            <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-            <input
-              type="text"
-              placeholder="Search riders..."
-              className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-            />
-            <div className="absolute right-3">
-              <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-                ⌘K
-              </span>
-            </div>
-          </div>
-
-          {/* Results & Refresh */}
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="flex items-center gap-2 bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 px-3 py-1.5 rounded-full border border-blue-100 dark:border-blue-500/20">
-              <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-              <span className="text-[11px] font-black tracking-widest uppercase">
-                {displayedData.length} RESULTS
-              </span>
-            </div>
-
-            <button
+    <div className="vd-page">
+      <PageHeader
+        title="Riders"
+        description="Everyone who books rides on the platform"
+        icon={<Users size={20} />}
+        actions={
+          <Tooltip title="Refresh">
+            <Button
+              icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />}
               onClick={() => dispatch(fetchCustomers())}
-              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all"
-            >
-              <IoMdRefresh className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
+              aria-label="Refresh riders"
+            />
+          </Tooltip>
+        }
+      />
 
-        {/* Bottom Content Area */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* LEFT SIDEBAR */}
-          <div className="w-[220px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col flex-shrink-0">
+      <div className="flex-1 min-h-0 flex flex-col gap-4 px-6 pb-5">
+        <CustomerStats customers={customersArray} loading={loading} />
 
-            <div className="flex-1 overflow-y-auto overflow-x-hidden">
-              {/* VIEWS */}
-              <div className="px-4 pt-6 pb-6 border-b border-slate-200 dark:border-slate-800/50">
-                <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5 block">
-                  Views
-                </span>
-                <div className="flex flex-col gap-1">
-                  <ViewItem
-                    icon={<TeamOutlined />}
-                    label="All Riders"
-                    count={allCustomers.length}
-                    isActive={currentView === "all"}
-                    onClick={() => setCurrentView("all")}
-                    activeColorClass="text-blue-500"
-                    bgActiveColorClass="bg-blue-50/80 dark:bg-blue-900/30"
-                    badgeColorClass="bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-400"
-                  />
-                  <ViewItem
-                    icon={<CheckCircleOutlined />}
-                    label="Active"
-                    count={activeCustomers.length}
-                    isActive={currentView === "active"}
-                    onClick={() => setCurrentView("active")}
-                    activeColorClass="text-emerald-600 dark:text-emerald-400"
-                    bgActiveColorClass="bg-emerald-50/80 dark:bg-emerald-500/10"
-                    badgeColorClass="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-                  />
-                  <ViewItem
-                    icon={<MinusCircleOutlined />}
-                    label="Inactive"
-                    count={inactiveCustomers.length}
-                    isActive={currentView === "inactive"}
-                    onClick={() => setCurrentView("inactive")}
-                    activeColorClass="text-amber-600 dark:text-amber-400"
-                    bgActiveColorClass="bg-amber-50/80 dark:bg-amber-500/10"
-                    badgeColorClass="bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                  />
-                  <ViewItem
-                    icon={<StopOutlined />}
-                    label="Restricted"
-                    count={restrictedCustomers.length}
-                    isActive={currentView === "restricted"}
-                    onClick={() => setCurrentView("restricted")}
-                    activeColorClass="text-rose-600 dark:text-rose-400"
-                    bgActiveColorClass="bg-rose-50/80 dark:bg-rose-500/10"
-                    badgeColorClass="bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300"
-                  />
-                </div>
-              </div>
-
-
-            </div>
-          </div>
-
-          {/* RIGHT MAIN CONTENT */}
-          <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#0b0f19] relative h-full">
-            {/* Constrained Main Content */}
-            <div className="flex-1 overflow-hidden p-4 bg-slate-50/50 dark:bg-[#0f172a] flex flex-col gap-2 pb-20">
-              <CustomerStats customers={customersArray} loading={loading} />
-
-              {/* FILTERS TOOLBAR */}
-              <div className="bg-white dark:bg-slate-800 py-1 px-2 rounded-sm border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 shadow-sm flex-shrink-0">
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Status:
-                  </span>
-                  <Select
-                    mode="multiple"
-                    placeholder="Select status..."
-                    className="flex-1 text-xs premium-select-sidebar min-w-0"
-                    options={STATUSES.map((s) => ({ label: s.toUpperCase(), value: s }))}
-                    value={filters.status}
-                    onChange={(val) => applyFilters({ status: val as CustomerStatus[] })}
-                    maxTagCount="responsive"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Updated Date:
-                  </span>
-                  <DatePicker
-                    placeholder="Select Date"
-                    className="flex-1 text-xs premium-range-picker-sidebar min-w-0"
-                    onChange={(date) => applyFilters({ updated_at: date ? date.toDate() : null })}
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Created Date:
-                  </span>
-                  <DatePicker
-                    placeholder="Select Date"
-                    className="flex-1 text-xs premium-range-picker-sidebar min-w-0"
-                    onChange={(date) => applyFilters({ created_at: date ? date.toDate() : null })}
-                  />
-                </div>
-
-                {hasActiveFilters && (
-                  <Button
-                    type="text"
-                    danger
-                    icon={<CloseCircleOutlined />}
-                    className="text-[11px] font-bold uppercase tracking-wider"
-                    onClick={() =>
-                      setFilters({ status: [], updated_at: null, created_at: null })
-                    }
-                  >
-                    Clear Filters
-                  </Button>
-                )}
-              </div>
-
-              {loading && displayedData.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center p-20 bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700">
-                  <Spin size="large" />
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                  <TableSection
-                    data={displayedData}
-                    flexClass="flex-1 h-full"
-                    extraClasses="border-none rounded-none !min-h-0"
-                  />
-                </div>
+        <section className="vd-card flex-1 min-h-[420px] flex flex-col overflow-hidden">
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+            <SegmentedTabs
+              value={currentView}
+              onChange={(k) => {
+                setCurrentView(k);
+                setCurrentPage(1);
+              }}
+              items={[
+                { key: "all", label: "All", count: allCustomers.length },
+                { key: "active", label: "Active", count: activeCustomers.length },
+                { key: "inactive", label: "Inactive", count: inactiveCustomers.length },
+                { key: "restricted", label: "Restricted", count: restrictedCustomers.length },
+              ]}
+            />
+            <SearchInput
+              value={globalSearch}
+              onChange={(v) => {
+                setGlobalSearch(v);
+                setCurrentPage(1);
+              }}
+              placeholder="Search name, ID, phone or email…"
+              className="w-full sm:w-64 lg:w-72"
+            />
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <Select
+                mode="multiple"
+                placeholder="Status"
+                className="min-w-[130px]"
+                options={STATUSES.map((s) => ({ label: s.charAt(0).toUpperCase() + s.slice(1), value: s }))}
+                value={filters.status}
+                onChange={(val) => applyFilters({ status: val as CustomerStatus[] })}
+                maxTagCount="responsive"
+                allowClear
+              />
+              <DatePicker
+                placeholder="Joined on"
+                className="w-[140px]"
+                value={filters.created_at ? dayjs(filters.created_at) : null}
+                onChange={(date) => applyFilters({ created_at: date ? date.toDate() : null })}
+              />
+              <DatePicker
+                placeholder="Updated on"
+                className="w-[140px]"
+                value={filters.updated_at ? dayjs(filters.updated_at) : null}
+                onChange={(date) => applyFilters({ updated_at: date ? date.toDate() : null })}
+              />
+              {hasActiveFilters && (
+                <Button type="text" icon={<X size={14} />} onClick={() => setFilters({ status: [], updated_at: null, created_at: null })}>
+                  Clear
+                </Button>
               )}
             </div>
+          </div>
 
-            {/* Sticky Pagination Footer */}
-            <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                Showing {displayedData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-                {Math.min(currentPage * pageSize, displayedData.length)} of {displayedData.length} riders
-              </span>
-              <Pagination
-                current={currentPage}
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {loading && displayedData.length === 0 ? (
+              <div className="h-full flex items-center justify-center">
+                <Spin size="large" />
+              </div>
+            ) : (
+              <CustomerTable
+                data={displayedData}
+                isSuperAdmin={isSuperAdmin}
+                currentPage={currentPage}
                 pageSize={pageSize}
-                total={displayedData.length}
-                onChange={(page, size) => {
+                onPageChange={(page, size) => {
                   setCurrentPage(page);
                   setPageSize(size);
                 }}
-                showSizeChanger
-                pageSizeOptions={[10, 15, 20, 50, 100]}
-                size="small"
               />
-            </div>
+            )}
           </div>
-        </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-gray-100 dark:border-gray-800">
+            <span className="text-[12px] text-gray-500 dark:text-gray-400 tabular-nums">
+              Showing <b className="text-gray-700 dark:text-gray-200">{rangeStart}–{rangeEnd}</b> of{" "}
+              <b className="text-gray-700 dark:text-gray-200">{displayedData.length}</b> riders
+            </span>
+            <Pagination
+              current={currentPage}
+              pageSize={pageSize}
+              total={displayedData.length}
+              onChange={(page, size) => {
+                setCurrentPage(page);
+                setPageSize(size);
+              }}
+              showSizeChanger
+              pageSizeOptions={[10, 15, 20, 50, 100]}
+              size="small"
+            />
+          </div>
+        </section>
       </div>
-    </>
+    </div>
   );
 };
 

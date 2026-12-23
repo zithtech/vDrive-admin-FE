@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Steps, Button, message, Result } from "antd";
+import { Button, message } from "antd";
 import { useNavigate } from "react-router-dom";
-import { UserAddOutlined, ArrowLeftOutlined, ArrowRightOutlined, CheckOutlined } from "@ant-design/icons";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, ClipboardCheck, FileText, MapPin, UserPlus, UserRound } from "lucide-react";
+import { PageHeader } from "../components/ui";
 
 import PersonalDetailsStep from "../components/DriverOfflineOnboarding/PersonalDetailsStep";
 import type { PersonalDetails } from "../components/DriverOfflineOnboarding/PersonalDetailsStep";
@@ -162,146 +163,141 @@ const DriverOfflineOnboarding: React.FC = () => {
 
   if (isSuccess) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-[#f8f9fa] dark:bg-[#0b0f19] p-6">
-        <Result
-          status="success"
-          title="Driver Successfully Onboarded!"
-          subTitle={`The driver (ID: ${createdDriverId}) is now active and can log into the driver app.`}
-          extra={[
+      <div className="vd-page items-center justify-center p-6">
+        <div className="vd-card max-w-lg w-full p-8 text-center">
+          <div className="w-14 h-14 mx-auto rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+            <CheckCircle2 size={28} />
+          </div>
+          <h2 className="!mt-4 !mb-1 text-[20px] font-bold text-gray-900 dark:text-gray-50">Driver registered</h2>
+          <p className="m-0 text-[13px] text-gray-500 dark:text-gray-400">
+            Driver <b className="font-mono text-gray-800 dark:text-gray-200">{createdDriverId}</b> is active and can now sign in to the driver app.
+          </p>
+          <div className="mt-6 flex justify-center gap-2">
             <Button
-              type="primary"
-              key="drivers"
-              onClick={() => navigate('/drivers')}
-              className="bg-blue-600"
-            >
-              Go to Drivers List
-            </Button>,
-            <Button
-              key="add_another"
               onClick={() => {
                 setIsSuccess(false);
                 setCurrentStep(0);
-                // Reset states...
                 window.location.reload(); // Simple way to reset all state for now
               }}
             >
-              Onboard Another Driver
-            </Button>,
-          ]}
-          className="bg-white dark:bg-slate-800 p-8 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 max-w-2xl w-full"
-        />
+              Register another
+            </Button>
+            <Button type="primary" onClick={() => navigate("/drivers")}>
+              Go to drivers
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }
 
   const steps = [
-    { title: "Personal Details", content: <PersonalDetailsStep data={personalDetails} onChange={(d) => setPersonalDetails({ ...personalDetails, ...d })} errors={errors} /> },
-    { title: "Address", content: <AddressStep data={address} onChange={(d) => setAddress({ ...address, ...d })} errors={errors} /> },
-    { title: "Documents", content: <DocumentUploadStep documents={documents} onChange={setDocuments} errors={errors} /> },
-    { title: "Review", content: <ReviewStep personalDetails={personalDetails} address={address} documents={documents} onEditStep={setCurrentStep} /> },
+    { title: "Personal details", description: "Name, contact, date of birth", icon: <UserRound size={16} />, content: <PersonalDetailsStep data={personalDetails} onChange={(d) => setPersonalDetails({ ...personalDetails, ...d })} errors={errors} /> },
+    { title: "Address", description: "Where the driver lives", icon: <MapPin size={16} />, content: <AddressStep data={address} onChange={(d) => setAddress({ ...address, ...d })} errors={errors} /> },
+    { title: "Documents", description: "Licence, ID and photos", icon: <FileText size={16} />, content: <DocumentUploadStep documents={documents} onChange={setDocuments} errors={errors} /> },
+    { title: "Review & submit", description: "Check everything once", icon: <ClipboardCheck size={16} />, content: <ReviewStep personalDetails={personalDetails} address={address} documents={documents} onEditStep={setCurrentStep} /> },
   ];
 
+  const goToStep = (step: number) => {
+    // Going back needs no validation; going forward runs the current step's checks.
+    if (step < currentStep) setCurrentStep(step);
+    else if (step === currentStep + 1) nextStep();
+  };
+
   return (
-    <div className="flex flex-col h-full w-full bg-[#f8f9fa] dark:bg-[#0b0f19] overflow-hidden">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-16 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between z-10 flex-shrink-0">
-        <div className="flex items-center gap-4">
-          <Button
-            type="text"
-            icon={<ArrowLeftOutlined />}
-            onClick={() => navigate(-1)}
-            className="text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700"
-          />
-          <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
-            <UserAddOutlined className="text-lg" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 leading-tight">Offline Onboarding</h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 m-0">Register a new driver manually</p>
-          </div>
+    <div className="vd-page">
+      <PageHeader
+        title="Offline onboarding"
+        description="Register a driver manually on their behalf"
+        icon={<UserPlus size={20} />}
+        actions={
+          <Button icon={<ArrowLeft size={15} />} onClick={() => navigate(-1)}>
+            Back
+          </Button>
+        }
+      />
+
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-6 pb-6">
+        <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
+          {/* Step list */}
+          <nav className="vd-card p-2 lg:sticky lg:top-0" aria-label="Onboarding steps">
+            <ol className="m-0 p-0 list-none">
+              {steps.map((s, i) => {
+                const done = i < currentStep;
+                const active = i === currentStep;
+                const reachable = i <= currentStep + 1;
+                return (
+                  <li key={s.title}>
+                    <button
+                      type="button"
+                      disabled={!reachable || isSubmitting}
+                      onClick={() => goToStep(i)}
+                      aria-current={active ? "step" : undefined}
+                      className={`w-full flex items-start gap-3 text-left rounded-lg px-3 py-2.5 border-0 transition-colors ${
+                        active ? "bg-brand-50 dark:bg-brand-500/10" : "bg-transparent hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                      } ${reachable ? "cursor-pointer" : "cursor-not-allowed opacity-60"}`}
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 text-[12px] font-semibold ${
+                          done
+                            ? "bg-emerald-500 text-white"
+                            : active
+                              ? "bg-brand-600 text-white"
+                              : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                        }`}
+                      >
+                        {done ? <Check size={14} /> : i + 1}
+                      </span>
+                      <span className="min-w-0">
+                        <span className={`block text-[13px] font-semibold ${active ? "text-brand-800 dark:text-brand-200" : "text-gray-800 dark:text-gray-200"}`}>
+                          {s.title}
+                        </span>
+                        <span className="block text-[12px] text-gray-500 dark:text-gray-400">{s.description}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="mx-3 mt-2 mb-1 h-1 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
+              <div
+                className="h-full bg-brand-600 dark:bg-brand-400 transition-all"
+                style={{ width: `${(currentStep / (steps.length - 1)) * 100}%` }}
+              />
+            </div>
+            <p className="m-0 mx-3 mt-1.5 mb-1 text-[11px] text-gray-400">
+              Step {currentStep + 1} of {steps.length}
+            </p>
+          </nav>
+
+          {/* Form */}
+          <section className="vd-card flex flex-col min-h-[480px]">
+            <div className="flex-1 p-6">{steps[currentStep].content}</div>
+            <div className="sticky bottom-0 flex items-center justify-between gap-3 px-6 py-3 border-t border-gray-100 dark:border-gray-800 bg-white/95 dark:bg-gray-900/95 backdrop-blur rounded-b-xl">
+              <Button onClick={prevStep} disabled={currentStep === 0 || isSubmitting} icon={<ArrowLeft size={15} />}>
+                Previous
+              </Button>
+              {currentStep < steps.length - 1 ? (
+                <Button type="primary" onClick={nextStep}>
+                  <span className="inline-flex items-center gap-1.5">
+                    Continue <ArrowRight size={15} />
+                  </span>
+                </Button>
+              ) : (
+                <Button
+                  type="primary"
+                  onClick={handleSubmit}
+                  loading={isSubmitting}
+                  icon={<Check size={15} />}
+                  className="!bg-emerald-600 hover:!bg-emerald-700"
+                >
+                  Register driver
+                </Button>
+              )}
+            </div>
+          </section>
         </div>
       </div>
-
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar p-6">
-        <div className="max-w-4xl mx-auto space-y-8">
-
-          {/* Stepper */}
-          <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700">
-            <Steps
-              current={currentStep}
-              onChange={(step) => {
-                // Allow going back without validation, but require validation to go forward
-                if (step < currentStep) {
-                  setCurrentStep(step);
-                } else if (step === currentStep + 1) {
-                  nextStep();
-                }
-              }}
-              className="custom-stepper"
-              items={steps.map(item => ({ key: item.title, title: item.title }))}
-            />
-          </div>
-
-          {/* Form Content */}
-          <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 min-h-[400px]">
-            {steps[currentStep].content}
-          </div>
-
-          {/* Footer Actions */}
-          <div className="flex items-center justify-between bg-white dark:bg-slate-800 p-4 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-700 sticky bottom-6 z-20">
-            <Button
-              onClick={prevStep}
-              disabled={currentStep === 0 || isSubmitting}
-              icon={<ArrowLeftOutlined />}
-              size="large"
-              className="rounded-lg"
-            >
-              Previous
-            </Button>
-
-            {currentStep < steps.length - 1 ? (
-              <Button
-                type="primary"
-                onClick={nextStep}
-                icon={<ArrowRightOutlined />}
-                size="large"
-                className="bg-blue-600 rounded-lg shadow-md shadow-blue-500/20"
-              >
-                Continue
-              </Button>
-            ) : (
-              <Button
-                type="primary"
-                onClick={handleSubmit}
-                loading={isSubmitting}
-                icon={<CheckOutlined />}
-                size="large"
-                className="bg-emerald-600 hover:!bg-emerald-500 border-emerald-600 rounded-lg shadow-md shadow-emerald-500/20"
-              >
-                Submit & Register Driver
-              </Button>
-            )}
-          </div>
-
-        </div>
-      </div>
-
-      <style>{`
-        .custom-stepper .ant-steps-item-title {
-          font-size: 13px !important;
-          font-weight: 600 !important;
-        }
-        .dark .custom-stepper .ant-steps-item-title {
-          color: #94a3b8 !important;
-        }
-        .dark .custom-stepper .ant-steps-item-active .ant-steps-item-title {
-          color: #f1f5f9 !important;
-        }
-        .dark .custom-stepper .ant-steps-item-wait .ant-steps-item-title {
-          color: #475569 !important;
-        }
-      `}</style>
     </div>
   );
 };

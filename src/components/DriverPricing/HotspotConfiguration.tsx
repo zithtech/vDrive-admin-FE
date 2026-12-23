@@ -53,7 +53,7 @@ const HotspotConfiguration = ({
           </div>
         </div>
 
-        <Card variant="borderless" size="small" className="w-full bg-[#F8F9FA]">
+        <Card variant="borderless" size="small" className="w-full bg-gray-50 dark:bg-gray-800/50">
           <div className="w-full flex items-center gap-2 justify-between">
             <div className="flex flex-col gap-2 ">
               <span className="text-[16px] font-semibold p-0 m-0">Enable Hotspot Pricing</span>

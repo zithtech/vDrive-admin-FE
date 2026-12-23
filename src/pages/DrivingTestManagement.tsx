@@ -4,32 +4,21 @@ import {
   Table,
   Button,
   Tag,
-  Input,
   Select,
-  Card,
   Space,
-  Row,
-  Col,
-  Statistic,
   Badge,
-  Tabs,
   Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import {
-  SearchOutlined,
-  ReloadOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  CloseCircleOutlined,
   VideoCameraOutlined,
-  DashboardOutlined,
-  SyncOutlined,
   EyeOutlined,
   FileTextOutlined,
 } from "@ant-design/icons";
 import axiosIns from "../api/axios";
 import DrivingTestReviewModal from "../components/DrivingTestReview/DrivingTestReviewModal";
+import { AlertTriangle, CarFront, CheckCircle2, Clock, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { EmptyState, PageHeader, SearchInput, StatTab } from "../components/ui";
 
 export type AssessmentViewKey = "pending" | "retest" | "approved" | "rejected";
 export type AdminDecisionValue = "PENDING" | "RETEST_REQUESTED" | "APPROVED" | "REJECTED";
@@ -208,6 +197,7 @@ export const DrivingTestManagement: React.FC = () => {
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
 
   const requestSeqRef = useRef(0);
+  const [isDemoData, setIsDemoData] = useState(false);
 
   // Sync view if URL query changes externally
   useEffect(() => {
@@ -220,6 +210,7 @@ export const DrivingTestManagement: React.FC = () => {
 
   const applyMockFallback = useCallback(
     (view: AssessmentViewKey, verdict: AutoVerdictValue | undefined, currentPage: number, pageSize: number) => {
+      setIsDemoData(true);
       const targetDecision = VIEW_TO_DECISION[view];
       const byView = MOCK_DEMO_SESSIONS.filter((s) => {
         const dec = s.admin_decision || "PENDING";
@@ -292,6 +283,7 @@ export const DrivingTestManagement: React.FC = () => {
       if (seq !== requestSeqRef.current) return;
 
       if (res.data?.success) {
+        setIsDemoData(false);
         const fetchedSessions: DrivingTestSession[] = res.data.sessions || [];
         // Defensive guard in case backend returns mixed rows when adminDecision is applied
         const matchingRows = fetchedSessions.filter(
@@ -583,205 +575,115 @@ export const DrivingTestManagement: React.FC = () => {
     ];
   }, [activeView]);
 
-  const tabItems = [
-    {
-      key: "pending",
-      label: (
-        <span className="flex items-center gap-2">
-          <ClockCircleOutlined className="text-amber-500" />
-          <span>Pending Verification</span>
-          <Badge count={counts.pending} showZero color="#faad14" />
-        </span>
-      ),
-    },
-    {
-      key: "retest",
-      label: (
-        <span className="flex items-center gap-2">
-          <SyncOutlined className="text-orange-500" />
-          <span>Retest Assessments</span>
-          <Badge count={counts.retest} showZero color="#f97316" />
-        </span>
-      ),
-    },
-    {
-      key: "approved",
-      label: (
-        <span className="flex items-center gap-2">
-          <CheckCircleOutlined className="text-green-600" />
-          <span>Approved</span>
-          <Badge count={counts.approved} showZero color="#52c41a" />
-        </span>
-      ),
-    },
-    {
-      key: "rejected",
-      label: (
-        <span className="flex items-center gap-2">
-          <CloseCircleOutlined className="text-red-500" />
-          <span>Rejected</span>
-          <Badge count={counts.rejected} showZero color="#ff4d4f" />
-        </span>
-      ),
-    },
-  ];
-
-  const cardClass = (view?: AssessmentViewKey) =>
-    `shadow-sm transition-all ${
-      view
-        ? `cursor-pointer hover:border-blue-400 ${
-            activeView === view ? "ring-2 ring-blue-500/40 border-blue-500" : ""
-          }`
-        : ""
-    }`;
-
   return (
-    <div className="p-6 space-y-5">
-      {/* PAGE HEADER */}
-      <div className="flex justify-between items-center flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-slate-100 flex items-center gap-2 m-0">
-            <DashboardOutlined className="text-blue-600" />
-            Driving Test Assessments
-          </h1>
-          <p className="text-gray-500 dark:text-slate-400 text-sm mt-1 mb-0">
-            Verify pending assessments, track driver retest requests, and audit approved clearances separately.
-          </p>
+    <div className="vd-page overflow-y-auto">
+      <PageHeader
+        title="Driving tests"
+        description="Review submitted driving assessments, track retests and audit past decisions"
+        icon={<CarFront size={20} />}
+        actions={
+          <Tooltip title="Refresh">
+            <Button
+              icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />}
+              onClick={fetchSessions}
+              aria-label="Refresh"
+            />
+          </Tooltip>
+        }
+      />
+
+      <div className="flex flex-col gap-4 px-6 pb-6">
+        {isDemoData && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-500/25 dark:bg-amber-500/10 px-4 py-3 flex items-start gap-3">
+            <AlertTriangle size={18} className="text-amber-600 dark:text-amber-400 shrink-0 mt-px" />
+            <div className="min-w-0 flex-1">
+              <p className="m-0 text-[13px] font-semibold text-amber-800 dark:text-amber-300">Showing sample data</p>
+              <p className="m-0 text-[13px] text-amber-700 dark:text-amber-300/90">
+                The driving test service couldn't be reached, so these rows are built-in examples, not real drivers.
+              </p>
+            </div>
+            <Button size="small" onClick={fetchSessions} loading={loading}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        <div role="tablist" className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <StatTab label="Pending review" hint="Awaiting your decision" value={counts.pending} icon={<Clock size={18} />} tone="amber" active={activeView === "pending"} live={counts.pending > 0} onClick={() => handleViewChange("pending")} />
+          <StatTab label="Retest requested" hint="Waiting for the driver to retake" value={counts.retest} icon={<RotateCcw size={18} />} tone="sky" active={activeView === "retest"} onClick={() => handleViewChange("retest")} />
+          <StatTab label="Approved" hint="Cleared to drive" value={counts.approved} icon={<CheckCircle2 size={18} />} tone="green" active={activeView === "approved"} onClick={() => handleViewChange("approved")} />
+          <StatTab label="Rejected" hint="Failed assessment" value={counts.rejected} icon={<XCircle size={18} />} tone="red" active={activeView === "rejected"} onClick={() => handleViewChange("rejected")} />
         </div>
-        <Button icon={<ReloadOutlined />} onClick={fetchSessions} loading={loading}>
-          Refresh
-        </Button>
+
+        <section className="vd-card overflow-hidden">
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Search driver, phone, ID or remarks…"
+              className="w-full sm:w-80"
+            />
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-[12px] text-gray-500 dark:text-gray-400 hidden md:inline">{counts.total} tests in total</span>
+              <Select
+                placeholder="Auto verdict"
+                allowClear
+                className="w-56"
+                value={verdictFilter}
+                onChange={handleVerdictChange}
+                options={[
+                  { label: "Recommended pass (≥80)", value: "RECOMMENDED_PASS" },
+                  { label: "Manual review (60–79)", value: "MANUAL_REVIEW" },
+                  { label: "Retest required (<60)", value: "RECOMMENDED_FAIL" },
+                ]}
+              />
+            </div>
+          </div>
+
+          <Table
+            dataSource={filteredSessions}
+            columns={columns}
+            rowKey={(r) => r.id}
+            loading={loading}
+            scroll={{ x: 900 }}
+            className="vd-table"
+            onRow={(r) => ({
+              onClick: (e) => {
+                if (!(e.target as HTMLElement).closest("button")) handleOpenReview(r.id);
+              },
+            })}
+            locale={{
+              emptyText: (
+                <EmptyState
+                  icon={<CarFront size={20} />}
+                  title={
+                    activeView === "pending"
+                      ? "Nothing to review"
+                      : activeView === "retest"
+                        ? "No retests pending"
+                        : activeView === "approved"
+                          ? "No approved tests yet"
+                          : "No rejected tests"
+                  }
+                  description={activeView === "pending" ? "New submissions will appear here automatically." : undefined}
+                />
+              ),
+            }}
+            pagination={{
+              current: page,
+              pageSize: limit,
+              total: search.trim() ? filteredSessions.length : totalCount,
+              showSizeChanger: true,
+              size: "small",
+              className: "!px-4",
+              onChange: (p, l) => {
+                setPage(p);
+                setLimit(l);
+              },
+            }}
+          />
+        </section>
       </div>
-
-      {/* SEPARATE METRIC CARDS */}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={4}>
-          <Card size="small" className={cardClass()}>
-            <Statistic
-              title="Total Tests"
-              value={counts.total}
-              prefix={<VideoCameraOutlined className="text-blue-500" />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={5}>
-          <Card
-            size="small"
-            className={cardClass("pending")}
-            onClick={() => handleViewChange("pending")}
-          >
-            <Statistic
-              title="Pending Verification"
-              value={counts.pending}
-              valueStyle={{ color: "#d97706" }}
-              prefix={<ClockCircleOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={5}>
-          <Card
-            size="small"
-            className={cardClass("retest")}
-            onClick={() => handleViewChange("retest")}
-          >
-            <Statistic
-              title="Retest Assessments"
-              value={counts.retest}
-              valueStyle={{ color: "#ea580c" }}
-              prefix={<SyncOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={5}>
-          <Card
-            size="small"
-            className={cardClass("approved")}
-            onClick={() => handleViewChange("approved")}
-          >
-            <Statistic
-              title="Approved"
-              value={counts.approved}
-              valueStyle={{ color: "#16a34a" }}
-              prefix={<CheckCircleOutlined />}
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={12} lg={5}>
-          <Card
-            size="small"
-            className={cardClass("rejected")}
-            onClick={() => handleViewChange("rejected")}
-          >
-            <Statistic
-              title="Rejected"
-              value={counts.rejected}
-              valueStyle={{ color: "#dc2626" }}
-              prefix={<CloseCircleOutlined />}
-            />
-          </Card>
-        </Col>
-      </Row>
-
-      {/* VIEWS TABS + TOOLBAR + TABLE */}
-      <Card size="small" className="shadow-sm">
-        <Tabs
-          activeKey={activeView}
-          onChange={(k) => handleViewChange(k as AssessmentViewKey)}
-          items={tabItems}
-          className="mb-2"
-        />
-
-        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
-          <Input
-            placeholder="Search by driver name, phone, T2D ID, remarks, or session..."
-            prefix={<SearchOutlined />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-80 max-w-full"
-            allowClear
-          />
-          <Select
-            placeholder="Filter by Auto Verdict"
-            allowClear
-            className="w-52"
-            value={verdictFilter}
-            onChange={handleVerdictChange}
-            options={[
-              { label: "Recommended Pass (≥80)", value: "RECOMMENDED_PASS" },
-              { label: "Manual Review (60-79)", value: "MANUAL_REVIEW" },
-              { label: "Retest Required (<60)", value: "RECOMMENDED_FAIL" },
-            ]}
-          />
-        </div>
-
-        <Table
-          dataSource={filteredSessions}
-          columns={columns}
-          rowKey={(r) => r.id}
-          loading={loading}
-          scroll={{ x: 900 }}
-          locale={{
-            emptyText:
-              activeView === "pending"
-                ? "No assessments pending verification."
-                : activeView === "retest"
-                  ? "No drivers currently awaiting a retest assessment."
-                  : activeView === "approved"
-                    ? "No approved driving test assessments found."
-                    : "No rejected driving test assessments found.",
-          }}
-          pagination={{
-            current: page,
-            pageSize: limit,
-            total: search.trim() ? filteredSessions.length : totalCount,
-            showSizeChanger: true,
-            onChange: (p, l) => {
-              setPage(p);
-              setLimit(l);
-            },
-          }}
-        />
-      </Card>
 
       {/* DUAL-VIDEO REVIEW MODAL */}
       {selectedSessionId && (

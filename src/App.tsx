@@ -1,7 +1,8 @@
 import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo } from "react";
 import { logger } from "./utils/logger";
 import axiosIns from "./api/axios";
-import { Moon, UserPlus, ShieldCheck, Headphones } from "lucide-react";
+import { Moon, Sun, UserPlus, ShieldCheck, Headphones } from "lucide-react";
+import { HeaderIconButton } from "./components/ui";
 
 import {
   // TeamOutlined,
@@ -12,12 +13,11 @@ import {
   ArrowRightOutlined,
   CheckCircleOutlined,
   MenuFoldOutlined,
-  MenuUnfoldOutlined,
   SettingOutlined,
   // CustomerServiceOutlined,
 } from "@ant-design/icons";
 import type { MenuProps } from "antd";
-import { Layout, Menu, Avatar, ConfigProvider, Button, Drawer, App as AntdApp, theme, Dropdown } from "antd";
+import { Layout, Menu, Avatar, ConfigProvider, Button, Drawer, App as AntdApp, theme, Dropdown, Tooltip } from "antd";
 import logoDark from "./assets/logo.png";
 import logoLight from "./assets/logo-light.png";
 import {
@@ -60,39 +60,41 @@ const VerifyEmail = lazy(
 
 const { Content, Sider, Header } = Layout;
 
-const Logo: React.FC<{ collapsed: boolean; onToggle: () => void; isDarkMode?: boolean }> = ({ collapsed, onToggle, isDarkMode }) => (
-  <div className="flex flex-col w-full">
-    <div
-      className={`flex items-center h-[64px] border-b border-gray-200 dark:border-slate-800 transition-all duration-300 ${collapsed ? "justify-center" : "justify-center px-4"
-        }`}
-    >
-      <div className="flex items-center gap-2 overflow-hidden">
-        <img
-          src={isDarkMode ? logoLight : logoDark}
-          alt=""
-          className="w-8 h-8 object-contain"
-        />
-        {!collapsed && (
-          <span className="font-bold text-lg text-slate-900 dark:text-white whitespace-nowrap truncate">
-            T2Drive Admin
-          </span>
-        )}
+const Logo: React.FC<{ collapsed: boolean; onToggle: () => void; isDarkMode?: boolean }> = ({ collapsed, onToggle, isDarkMode }) =>
+  collapsed ? (
+    <div className="flex items-center justify-center h-[64px] border-b border-gray-200 dark:border-gray-800">
+      <Tooltip title="Expand sidebar" placement="right">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label="Expand sidebar"
+          className="w-10 h-10 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800"
+        >
+          <img src={isDarkMode ? logoLight : logoDark} alt="T2Drive" className="w-8 h-8 object-contain" />
+        </button>
+      </Tooltip>
+    </div>
+  ) : (
+    <div className="flex items-center justify-between gap-2 h-[64px] px-4 border-b border-gray-200 dark:border-gray-800">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <img src={isDarkMode ? logoLight : logoDark} alt="" className="w-8 h-8 object-contain shrink-0" />
+        <span className="flex flex-col min-w-0">
+          <span className="font-bold text-[15px] leading-tight text-gray-900 dark:text-gray-50 truncate">T2Drive</span>
+          <span className="text-[11px] leading-tight text-gray-500 dark:text-gray-400">Admin console</span>
+        </span>
       </div>
+      <Tooltip title="Collapse sidebar" placement="right">
+        <Button
+          type="text"
+          size="small"
+          aria-label="Collapse sidebar"
+          icon={<MenuFoldOutlined />}
+          onClick={onToggle}
+          className="!text-gray-400 hover:!text-gray-700 dark:hover:!text-gray-200 shrink-0"
+        />
+      </Tooltip>
     </div>
-    <div
-      className={`flex items-center h-[48px] border-b border-gray-200 dark:border-slate-800 transition-all duration-300 ${collapsed ? "justify-center" : "justify-end px-4"
-        }`}
-    >
-      <Button
-        type="text"
-        icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-        onClick={onToggle}
-        className="flex-shrink-0 !flex !items-center !justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
-        style={{ fontSize: "16px", width: 32, height: 32 }}
-      />
-    </div>
-  </div>
-);
+  );
 
 const siderStyle: React.CSSProperties = {
   height: "100vh",
@@ -564,37 +566,64 @@ const RootLayout: React.FC = () => {
       theme={{
         algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: "#1d2a5c",
-          colorPrimaryBg: "#ffffff",
+          colorPrimary: isDarkMode ? "#6175c8" : "#2f408f",
+          colorLink: isDarkMode ? "#8f9fdc" : "#2f408f",
+          colorSuccess: "#059669",
+          colorWarning: "#d97706",
+          colorError: "#e11d48",
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          colorBgLayout: isDarkMode ? "#0b1120" : "#f6f7f9",
+          colorBgContainer: isDarkMode ? "#111827" : "#ffffff",
+          colorBgElevated: isDarkMode ? "#161f30" : "#ffffff",
+          colorBorder: isDarkMode ? "#1f2937" : "#e2e5ea",
+          colorBorderSecondary: isDarkMode ? "#1a2333" : "#eef0f3",
+          controlHeight: 34,
           fontFamily:
             "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
         },
         components: {
           Layout: {
             siderBg: "transparent",
-            bodyBg: isDarkMode ? "#0f172a" : "#F8FAFC",
-            headerBg: isDarkMode ? "#0f172a" : "#ffffff",
+            bodyBg: isDarkMode ? "#0b1120" : "#f6f7f9",
+            headerBg: isDarkMode ? "#111827" : "#ffffff",
           },
           Menu: {
             itemBg: "transparent",
-            itemSelectedBg: "transparent",
-            itemSelectedColor: isDarkMode ? "#4096ff" : "#3b82f6",
-            itemColor: isDarkMode ? "#94a3b8" : "#475569",
-            itemHoverColor: isDarkMode ? "#ffffff" : "#3b82f6",
-            itemHoverBg: isDarkMode ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.02)",
+            itemSelectedBg: isDarkMode ? "rgba(97,117,200,0.16)" : "#eef1fb",
+            itemSelectedColor: isDarkMode ? "#bcc7ec" : "#263474",
+            itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
+            itemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
+            itemHoverBg: isDarkMode ? "rgba(255,255,255,0.04)" : "#f3f4f6",
             itemBorderRadius: 8,
-            itemMarginInline: 8,
+            itemMarginInline: 10,
             iconSize: 16,
             itemHeight: 36,
+            horizontalItemSelectedColor: isDarkMode ? "#bcc7ec" : "#263474",
+            horizontalItemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
+            activeBarHeight: 2,
           },
           Typography: {
             titleMarginBottom: 0,
             titleMarginTop: 0,
           },
           Segmented: {
-            trackBg: "rgb(241,245,249)",
-            itemColor: "#000000",
-            itemSelectedColor: "#1d2a5c",
+            trackBg: isDarkMode ? "#1f2937" : "#f1f3f5",
+            itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
+            itemSelectedColor: isDarkMode ? "#f9fafb" : "#111827",
+            itemSelectedBg: isDarkMode ? "#111827" : "#ffffff",
+          },
+          Card: {
+            borderRadiusLG: 12,
+          },
+          Modal: {
+            borderRadiusLG: 14,
+          },
+          Table: {
+            headerBg: isDarkMode ? "#0f1729" : "#f9fafb",
+            headerColor: isDarkMode ? "#8b95a7" : "#6b7280",
+            rowHoverBg: isDarkMode ? "#162033" : "#f8f9fc",
+            borderColor: isDarkMode ? "#1a2333" : "#f1f3f5",
           },
         },
       }}
@@ -610,7 +639,7 @@ const RootLayout: React.FC = () => {
               collapsed={collapsed}
               width={250}
             >
-              <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-gray-200 dark:border-slate-800">
+              <div className="flex flex-col h-full bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800">
                 <div className="flex-shrink-0 group">
                   <Logo collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} isDarkMode={isDarkMode} />
                 </div>
@@ -625,7 +654,7 @@ const RootLayout: React.FC = () => {
                         : [location.pathname]
                     }
                     items={menuItems}
-                    className="font-medium text-[13px]"
+                    className="font-medium text-[13px] vd-side-menu"
                   />
                 </div>
 
@@ -644,7 +673,7 @@ const RootLayout: React.FC = () => {
                     : 250,
               transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
             }}
-            className="bg-[#F8FAFC] dark:bg-[#0f172a]"
+            className="bg-[#f6f7f9] dark:bg-[#0b1120]"
           >
             {isAuthenticated && location.pathname !== "/login" && (
               <Header
@@ -660,7 +689,7 @@ const RootLayout: React.FC = () => {
                   zIndex: 1000,
                   height: 64,
                 }}
-                className="bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800"
+                className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800"
               >
                 <div className="flex-1 flex items-center h-full">
                   {isMobile && (
@@ -696,51 +725,38 @@ const RootLayout: React.FC = () => {
 
                 <div style={{ display: "flex", alignItems: "center", gap: "16px", paddingLeft: "16px" }}>
                   {!isMobile && (
-                    <div className="flex items-center gap-1 pr-2">
-                      <div
+                    <div className="flex items-center gap-1 pr-1">
+                      <HeaderIconButton
+                        label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
                         onClick={toggleTheme}
-                        className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                      >
-                        <Moon size={18} strokeWidth={2} />
-                      </div>
+                        icon={isDarkMode ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
+                      />
                       {canReadDrivers && (
-                        <div
+                        <HeaderIconButton
+                          label="Driver applications"
                           onClick={() => navigate("/driver-applications")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {awaitingCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-[#2563eb] text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {awaitingCount > 99 ? '99+' : awaitingCount}
-                            </div>
-                          )}
-                          <UserPlus size={18} strokeWidth={2} />
-                        </div>
+                          icon={<UserPlus size={18} strokeWidth={2} />}
+                          count={awaitingCount}
+                          countClassName="bg-brand-600"
+                        />
                       )}
                       {canReadTripVerifications && (
-                        <div
+                        <HeaderIconButton
+                          label="Trip verifications"
                           onClick={() => navigate("/trip-verifications")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {pendingVerificationsCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-orange-500 text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {pendingVerificationsCount > 99 ? '99+' : pendingVerificationsCount}
-                            </div>
-                          )}
-                          <ShieldCheck size={18} strokeWidth={2} />
-                        </div>
+                          icon={<ShieldCheck size={18} strokeWidth={2} />}
+                          count={pendingVerificationsCount}
+                          countClassName="bg-amber-500"
+                        />
                       )}
                       {canReadSupportTickets && (
-                        <div
+                        <HeaderIconButton
+                          label="Open support tickets"
                           onClick={() => navigate("/support-tickets")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {openTicketsCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {openTicketsCount > 99 ? '99+' : openTicketsCount}
-                            </div>
-                          )}
-                          <Headphones size={18} strokeWidth={2} />
-                        </div>
+                          icon={<Headphones size={18} strokeWidth={2} />}
+                          count={openTicketsCount}
+                          countClassName="bg-rose-500"
+                        />
                       )}
                     </div>
                   )}
@@ -779,21 +795,22 @@ const RootLayout: React.FC = () => {
                       trigger={["click"]}
                       placement="bottomRight"
                     >
-                      <div className="flex items-center gap-2.5 cursor-pointer border-l border-gray-200 dark:border-slate-700 pl-4 ml-2">
-                        <Avatar
-                          size={32}
-                          icon={<UserOutlined />}
-                          className="border border-gray-200 dark:border-slate-700 shadow-sm"
-                        />
-                        <div className="flex flex-col">
-                          <span className="font-bold text-[13px] text-slate-800 dark:text-white leading-tight">
-                            {currentUser?.name || "Member User"}
+                      <button
+                        type="button"
+                        className="flex items-center gap-2.5 cursor-pointer border-0 border-l border-solid border-gray-200 dark:border-gray-800 bg-transparent pl-4 ml-1 pr-1 py-1 rounded-r-lg hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                      >
+                        <Avatar size={32} className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 font-semibold">
+                          {(currentUser?.name || "A").charAt(0).toUpperCase()}
+                        </Avatar>
+                        <span className="flex flex-col text-left">
+                          <span className="font-semibold text-[13px] text-gray-900 dark:text-gray-50 leading-tight">
+                            {currentUser?.name || "Admin"}
                           </span>
-                          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest leading-tight mt-[1px]">
-                            {role === "super_admin" ? "SUPER ADMIN" : "ADMIN"}
+                          <span className="text-[11px] text-gray-500 dark:text-gray-400 leading-tight mt-[1px]">
+                            {role === "super_admin" ? "Super admin" : "Admin"}
                           </span>
-                        </div>
-                      </div>
+                        </span>
+                      </button>
                     </Dropdown>
                   )}
 
@@ -813,7 +830,7 @@ const RootLayout: React.FC = () => {
             )}
             <Content>
               <div
-                className={`w-full bg-[#F7F8FB] dark:bg-[#0b1121] overflow-y-auto ${isAuthenticated && location.pathname !== "/login"
+                className={`w-full bg-[#f6f7f9] dark:bg-[#0b1120] overflow-y-auto ${isAuthenticated && location.pathname !== "/login"
                     ? isMobile
                       ? "pt-16 h-[100dvh]"
                       : "h-[calc(100dvh-64px)]"
@@ -865,7 +882,7 @@ const RootLayout: React.FC = () => {
                         }}
                         className={`px-3 py-2 text-center text-[13px] rounded-lg cursor-pointer transition-colors ${
                           activeTopGroup === group.key
-                            ? "bg-[#3b82f6] text-white font-medium shadow-sm"
+                            ? "bg-brand-600 text-white font-medium"
                             : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
                         }`}
                       >
@@ -876,7 +893,6 @@ const RootLayout: React.FC = () => {
                 </div>
                 <div style={{ flex: 1, overflowY: "auto" }}>
                   <Menu
-                    theme="dark"
                     mode="vertical"
                     selectedKeys={
                       location.pathname.startsWith("/PricingAndFareRules")

@@ -55,7 +55,7 @@ const Field = ({
   children: React.ReactNode;
 }) => (
   <div className="flex flex-col gap-1.5">
-    <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+    <label className="text-[13px] font-medium text-gray-700 dark:text-gray-300">
       {label}
       {required && <span className="text-rose-500 ml-0.5">*</span>}
     </label>
@@ -70,12 +70,12 @@ const PersonalDetailsStep: React.FC<Props> = ({ data, onChange, errors }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3 pb-4 border-b border-slate-200 dark:border-slate-700">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/25">
+      <div className="flex items-center gap-3 pb-4 border-b border-gray-100 dark:border-gray-800">
+        <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-700 dark:text-brand-300">
           <UserOutlined className="text-lg" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-slate-800 dark:text-white m-0">
+          <h3 className="!m-0 text-[16px] font-semibold text-gray-900 dark:text-gray-50">
             Personal Details
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 m-0">

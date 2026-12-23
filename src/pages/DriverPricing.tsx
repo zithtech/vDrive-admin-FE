@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Segmented, Button, Card, Drawer } from "antd";
+import { Button, Drawer } from "antd";
 import { messageApi as message } from "../utilities/antdStaticHolder";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -23,8 +23,8 @@ import DriverTimeSlotsAndPricing, {
 import HotspotConfiguration from "../components/DriverPricing/HotspotConfiguration";
 import PricingPreview from "../components/DriverPricing/PricingPreview";
 import HotspotTypes from "../components/DriverPricing/HotspotTypes";
-import TitleBar from "../components/TitleBarCommon/TitleBar";
-import { EyeOutlined } from "@ant-design/icons";
+import { ArrowLeft, Eye, IndianRupee } from "lucide-react";
+import { PageHeader, SegmentedTabs } from "../components/ui";
 import { useHasPermission } from "../hooks/usePermission";
 
 const DRIVER_TYPES: UserType[] = ["normal-driver", "premium-driver", "elite-driver"];
@@ -258,119 +258,112 @@ const DriverPricing = () => {
   };
 
   return (
-    <div className="h-full w-full">
-      <div className="h-full w-full px-0">
-        <div className="w-full flex flex-col h-screen overflow-hidden">
-          <div className="flex-1 min-h-0 overflow-hidden">
-            <TitleBar
-              className="w-full flex-1 min-h-0 flex flex-col gap-2"
-              title={id ? "Edit Pricing" : "Add Pricing"}
-              description="Time-first pricing — per-driver-type rate cards, duration slabs, day/time slots"
-              extraContent={
-                <Button icon={<EyeOutlined />} type="primary" onClick={() => setIsDrawerOpen(true)}>
-                  Pricing Preview
-                </Button>
-              }
-            >
-              <div className="w-full shrink-0 max-w-[1200px] mx-auto">
-                <Segmented<string>
-                  options={[
-                    { label: "Configuration", className: "w-full", value: "configuration" },
-                    { label: "Hotspot Types", className: "w-full", value: "hotspot-types" },
-                  ]}
-                  size="large"
-                  className="w-full"
-                  value={activeTab}
-                  onChange={setActiveTab}
-                />
-              </div>
-              {activeTab === "configuration" ? (
-                <div className="flex-1 min-h-0 overflow-hidden">
-                  <div className="grid grid-cols-1 lg:grid-cols-[420px_minmax(0,1fr)] gap-4 lg:gap-6 mt-2 h-full overflow-hidden w-full max-w-[1200px] mx-auto">
-                    <div className="flex flex-col gap-4 min-w-0 overflow-y-auto overflow-x-hidden pb-2 h-full">
-                      <LocationConfiguration
-                        country={country}
-                        setCountry={setCountry}
-                        state={state}
-                        setState={setState}
-                        district={district}
-                        setDistrict={setDistrict}
-                        area={area}
-                        setArea={setArea}
-                        pincode={pincode}
-                        setPincode={setPincode}
-                        oneWayReturnPct={oneWayReturnPct}
-                        setOneWayReturnPct={setOneWayReturnPct}
-                        nightChargePct={nightChargePct}
-                        setNightChargePct={setNightChargePct}
-                        nightStart={nightStart}
-                        setNightStart={setNightStart}
-                        nightEnd={nightEnd}
-                        setNightEnd={setNightEnd}
-                        outstationAllowancePerDay={outstationAllowancePerDay}
-                        setOutstationAllowancePerDay={setOutstationAllowancePerDay}
-                      />
-                      <HotspotConfiguration
-                        hotspotEnabled={hotspotEnabled}
-                        setHotspotEnabled={setHotspotEnabled}
-                        hotspotId={hotspotId}
-                        setHotspotId={setHotspotId}
-                        multiplier={multiplier}
-                        setMultiplier={setMultiplier}
-                      />
-                    </div>
-                    <div className="flex flex-col h-full overflow-y-auto overflow-x-hidden min-w-0">
-                      <DriverTimeSlotsAndPricing
-                        rateCards={rateCards}
-                        setRateCards={setRateCards}
-                        timeSlabs={timeSlabs}
-                        setTimeSlabs={setTimeSlabs}
-                        timeSlots={timeSlots}
-                        setTimeSlots={setTimeSlots}
-                        hotspotEnabled={hotspotEnabled}
-                        hotspotId={hotspotId}
-                        multiplier={multiplier}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <HotspotTypes />
-              )}
-            </TitleBar>
-          </div>
+    <div className="vd-page">
+      <PageHeader
+        title={id ? "Edit driver pricing" : "New driver pricing"}
+        description="Rate cards per driver type, duration slabs and day/time slots for a location"
+        icon={<IndianRupee size={20} />}
+        actions={
+          <>
+            <Button icon={<ArrowLeft size={15} />} onClick={() => navigate("/PricingAndFareRules")}>
+              Back
+            </Button>
+            <Button icon={<Eye size={15} />} onClick={() => setIsDrawerOpen(true)}>
+              Preview fares
+            </Button>
+          </>
+        }
+      />
 
-          <div className="shrink-0">
-            {activeTab === "configuration" ? (
-              <Card className="w-full rounded-none border-t">
-                <div className="flex flex-col sm:flex-row justify-end gap-2">
-                  <Button className="w-full sm:w-auto" onClick={() => navigate("/PricingAndFareRules")}>
-                    Cancel
-                  </Button>
-                  {isAuthorized && (
-                    <>
-                      <Button type="primary" className="w-full sm:w-auto" onClick={() => save(false)} loading={isLoading}>
-                        Save Rule
-                      </Button>
-                      <Button
-                        type="primary"
-                        className="w-full sm:w-auto"
-                        style={{ background: "#4CAF50" }}
-                        onClick={() => save(true)}
-                        loading={isLoading}
-                      >
-                        Save &amp; Add Another
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </Card>
-            ) : null}
-          </div>
-        </div>
+      <div className="px-6 pb-3">
+        <SegmentedTabs
+          value={activeTab as "configuration" | "hotspot-types"}
+          onChange={setActiveTab}
+          items={[
+            { key: "configuration", label: "Rule configuration" },
+            { key: "hotspot-types", label: "Hotspot types" },
+          ]}
+        />
       </div>
 
-      <Drawer title="Pricing Preview" open={isDrawerOpen} width={"80%"} onClose={() => setIsDrawerOpen(false)}>
+      <div className="flex-1 min-h-0 overflow-hidden px-6 pb-4">
+        {activeTab === "configuration" ? (
+          <div className="grid grid-cols-1 lg:grid-cols-[420px_minmax(0,1fr)] gap-4 h-full overflow-hidden">
+            <div className="flex flex-col gap-4 min-w-0 overflow-y-auto overflow-x-hidden pb-2 h-full custom-scrollbar">
+              <LocationConfiguration
+                country={country}
+                setCountry={setCountry}
+                state={state}
+                setState={setState}
+                district={district}
+                setDistrict={setDistrict}
+                area={area}
+                setArea={setArea}
+                pincode={pincode}
+                setPincode={setPincode}
+                oneWayReturnPct={oneWayReturnPct}
+                setOneWayReturnPct={setOneWayReturnPct}
+                nightChargePct={nightChargePct}
+                setNightChargePct={setNightChargePct}
+                nightStart={nightStart}
+                setNightStart={setNightStart}
+                nightEnd={nightEnd}
+                setNightEnd={setNightEnd}
+                outstationAllowancePerDay={outstationAllowancePerDay}
+                setOutstationAllowancePerDay={setOutstationAllowancePerDay}
+              />
+              <HotspotConfiguration
+                hotspotEnabled={hotspotEnabled}
+                setHotspotEnabled={setHotspotEnabled}
+                hotspotId={hotspotId}
+                setHotspotId={setHotspotId}
+                multiplier={multiplier}
+                setMultiplier={setMultiplier}
+              />
+            </div>
+            <div className="flex flex-col h-full overflow-y-auto overflow-x-hidden min-w-0 pb-2 custom-scrollbar">
+              <DriverTimeSlotsAndPricing
+                rateCards={rateCards}
+                setRateCards={setRateCards}
+                timeSlabs={timeSlabs}
+                setTimeSlabs={setTimeSlabs}
+                timeSlots={timeSlots}
+                setTimeSlots={setTimeSlots}
+                hotspotEnabled={hotspotEnabled}
+                hotspotId={hotspotId}
+                multiplier={multiplier}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="h-full overflow-y-auto custom-scrollbar">
+            <HotspotTypes />
+          </div>
+        )}
+      </div>
+
+      {activeTab === "configuration" && (
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
+          <span className="text-[12px] text-gray-500 dark:text-gray-400">
+            {isAuthorized ? "Changes apply to new bookings once saved." : "You have view-only access to pricing."}
+          </span>
+          <div className="flex gap-2">
+            <Button onClick={() => navigate("/PricingAndFareRules")}>Cancel</Button>
+            {isAuthorized && (
+              <>
+                <Button onClick={() => save(true)} loading={isLoading}>
+                  Save &amp; add another
+                </Button>
+                <Button type="primary" onClick={() => save(false)} loading={isLoading}>
+                  Save rule
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      <Drawer title="Fare preview" open={isDrawerOpen} width={"80%"} onClose={() => setIsDrawerOpen(false)}>
         <PricingPreview
           country={initialCountryName || ""}
           state={initialStateName || ""}

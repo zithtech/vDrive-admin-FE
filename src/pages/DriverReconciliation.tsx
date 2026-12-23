@@ -2,26 +2,15 @@ import React, { useState, useEffect, useCallback } from "react";
 import {
   Pagination,
   Avatar,
-  Table, Tag, Upload, message, Typography, Empty, Tooltip, DatePicker, Select, Button
+  Table, Tag, Upload, message, Typography, Tooltip, DatePicker, Select, Button
 } from "antd";
 import {
   UserOutlined,
-  UploadOutlined,
-  DownloadOutlined,
   CheckCircleFilled,
   ExclamationCircleFilled,
-  SyncOutlined,
-  CloudUploadOutlined,
-  SafetyCertificateOutlined,
-  ClockCircleOutlined,
-  SearchOutlined,
-  CloseCircleOutlined,
-  TeamOutlined,
-  CheckCircleOutlined,
-  MinusCircleOutlined,
 } from "@ant-design/icons";
-import { FileSpreadsheet } from "lucide-react";
-import { IoMdRefresh } from "react-icons/io";
+import { CheckCircle2, Clock, Download, FileSpreadsheet, RefreshCcw, RefreshCw, Upload as UploadIcon, Users, X } from "lucide-react";
+import { EmptyState, PageHeader, SearchInput, SegmentedTabs, StatCard } from "../components/ui";
 import * as XLSX from "xlsx";
 import axiosIns from "../api/axios";
 import dayjs from "dayjs";
@@ -416,518 +405,173 @@ const DriverReconciliation: React.FC = () => {
     },
   ];
 
-  const ViewItem = ({ icon, label, count, isActive, onClick, activeColorClass = "text-blue-600 dark:text-blue-400", bgActiveColorClass = "bg-blue-50/80 dark:bg-blue-500/10", badgeColorClass = "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300" }: any) => (
-    <div
-      onClick={onClick}
-      className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${isActive
-        ? `${bgActiveColorClass} ${activeColorClass} font-bold`
-        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-        }`}
-    >
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-xs">{icon}</span>
-        <span>{label}</span>
-      </div>
-      {count !== undefined && (
-        <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${isActive
-          ? badgeColorClass
-          : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-          }`}>
-          {count}
-        </span>
-      )}
-    </div>
-  );
+  const countBy = (status: string) => drivers.filter((d) => d.status?.toLowerCase() === status).length;
+  const rangeStart = filteredDrivers.length > 0 ? (currentPage - 1) * pageSize + 1 : 0;
+  const rangeEnd = Math.min(currentPage * pageSize, filteredDrivers.length);
 
   return (
     <>
       <style>
         {`
-                    .premium-table-flat .ant-table-thead > tr > th {
-                        background: #f8fafc !important;
-                        color: #64748b !important;
-                        font-weight: 700 !important;
-                        text-transform: uppercase !important;
-                        font-size: 10px !important;
-                        letter-spacing: 0.05em !important;
-                        border-bottom: 1px solid #f1f5f9 !important;
-                        border-top: 1px solid #f1f5f9 !important;
-                        padding: 10px 12px !important;
-                    }
-                    .premium-table-flat .ant-table-thead > tr > th::before {
-                        display: block !important;
-                        background-color: #e2e8f0 !important;
-                        width: 1px !important;
-                        height: 1.4em !important;
-                        top: 50% !important;
-                        transform: translateY(-50%) !important;
-                    }
-                    .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-                        padding: 4px 12px !important;
-                        border-bottom: 1px solid #f8fafc !important;
-                    }
-                    .dark .premium-table-flat .ant-table-thead > tr > th {
-                        background: #0f172a !important;
-                        color: #94a3b8 !important;
-                        border-bottom: 1px solid #1e293b !important;
-                    }
-                    .dark .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-                        border-bottom: 1px solid #1e293b !important;
-                        color: #f1f5f9 !important;
-                        background: #0f172a !important;
-                    }
-                    .dark .premium-table-flat .ant-table-row:hover > td {
-                        background: #1e293b !important;
-                    }
-                    .premium-table-flat .ant-table-row {
-                        cursor: pointer;
-                        transition: all 0.2s ease;
-                    }
-                    .premium-table-flat.ant-table-wrapper,
-                    .premium-table-flat .ant-spin-nested-loading,
-                    .premium-table-flat .ant-spin-container {
-                        height: 100%;
-                        display: flex;
-                        flex-direction: column;
-                    }
-                    .premium-table-flat .ant-table {
-                        flex: 1;
-                        background: transparent !important;
-                    }
-                    .premium-table-flat .ant-table-container {
-                        height: 100%;
-                        overflow: hidden;
-                    }
-                    .premium-table-flat .ant-pagination {
-                        display: none !important;
-                    }
-                    .reconciliation-driver-wrapper { display: flex; align-items: center; gap: 0.5rem; }
-                    .driver-avatar { border: 2px solid white; flex-shrink: 0; background: linear-gradient(135deg, #60a5fa 0%, #2563eb 100%); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2); color: white; }
-                    .dark .driver-avatar { border-color: transparent; }
-                    .driver-name-wrapper { display: flex; flex-direction: column; justify-content: center; gap: 0.125rem; }
-                    .driver-name-text { font-weight: 800; color: #1e293b; letter-spacing: -0.025em; font-size: 13px; line-height: 1; }
-                    .dark .driver-name-text { color: #f1f5f9; }
-                    .driver-id-wrapper { display: flex; align-items: center; gap: 0.375rem; }
-                    .driver-id-text { font-size: 11px; font-weight: 700;  letter-spacing: -0.025em; font-family: monospace; line-height: 1; color: #6b7280; }
-                    .dark .driver-id-text { color: #94a3b8; }
-                    .driver-row-even { background-color: rgba(248, 250, 252, 0.5); transition: background-color 0.15s; }
-                    .dark .driver-row-even { background-color: #0f172a; }
-                    .driver-row-even:hover { background-color: rgba(238, 242, 255, 0.3) !important; }
-                    .dark .driver-row-even:hover { background-color: #1e293b !important; }
-                    .driver-row-odd { background-color: white; transition: background-color 0.15s; }
-                    .dark .driver-row-odd { background-color: #0f172a; }
-                    .driver-row-odd:hover { background-color: rgba(238, 242, 255, 0.3) !important; }
-                    .dark .driver-row-odd:hover { background-color: #1e293b !important; }
-                    .outreach-table-container { flex-grow: 1; background-color: white; border-radius: 6px; border: 1px solid #f1f5f9; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0.5rem; }
-                    .dark .outreach-table-container { background-color: #0f172a; border-color: #334155; }
-
-                    .custom-driver-select .ant-select-selector {
-                      border-radius: 8px !important;
-                    }
-
-                    .dark .dark-theme-select-override .custom-driver-select {
-                      border-color: #334155 !important;
-                      background-color: #0f172a !important;
-                      color: #f1f5f9 !important;
-                    }
-                    
-                    .dark .dark-theme-select-override .ant-select-selector,
-                    html.dark .dark-theme-select-override .ant-select-selector {
-                      border-color: #334155 !important;
-                      background-color: #0f172a !important;
-                      color: #f1f5f9 !important;
-                    }
-                    
-                    .dark .dark-theme-select-override .ant-select-selection-item,
-                    html.dark .dark-theme-select-override .ant-select-selection-item {
-                      color: #f1f5f9 !important;
-                      background-color: #1e293b !important;
-                      border-color: #334155 !important;
-                    }
-                    
-                    .dark .dark-theme-select-override .ant-select-selection-placeholder,
-                    html.dark .dark-theme-select-override .ant-select-selection-placeholder {
-                      color: #64748b !important;
-                    }
-                    
-                    .dark .dark-theme-select-override .ant-select-arrow,
-                    html.dark .dark-theme-select-override .ant-select-arrow {
-                      color: #64748b !important;
-                    }
-                    
-                    .dark .dark-theme-select-override .ant-select-clear,
-                    html.dark .dark-theme-select-override .ant-select-clear {
-                      background-color: transparent !important;
-                      color: #64748b !important;
-                    }
-                    
-                    /* Picker compact styling */
-                    .custom-picker-compact.ant-picker {
-                      border-radius: 8px !important;
-                    }
-                    .dark .custom-picker-compact.ant-picker {
-                      border-color: #334155 !important;
-                      background-color: #0f172a !important;
-                    }
-
+          .reconciliation-driver-wrapper { display: flex; align-items: center; gap: 0.625rem; }
+          .driver-avatar { flex-shrink: 0; background: #eef1fb; color: #263474; font-weight: 600; }
+          .dark .driver-avatar { background: rgba(63, 83, 173, 0.15); color: #8f9fdc; }
+          .driver-name-wrapper { display: flex; flex-direction: column; justify-content: center; gap: 0.125rem; min-width: 0; }
+          .driver-name-text { font-weight: 600; color: #111827; font-size: 13px; line-height: 1.2; }
+          .dark .driver-name-text { color: #f9fafb; }
+          .driver-id-wrapper { display: flex; align-items: center; gap: 0.375rem; }
+          .driver-id-text { font-size: 12px; font-family: ui-monospace, monospace; line-height: 1.2; color: #6b7280; }
+          .dark .driver-id-text { color: #9ca3af; }
         `}
       </style>
 
-      <div className="flex flex-col h-full w-full bg-[#f8f9fa] dark:bg-[#0b0f19] overflow-hidden">
-        {/* Top Navbar */}
-        <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0">
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-              <FileSpreadsheet size={16} strokeWidth={2.5} />
-            </div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none whitespace-nowrap">Outreach Records</h1>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-            <div className="flex items-center gap-3">
-              <div className="px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-semibold whitespace-nowrap">
-                {filteredDrivers.length} matching
-              </div>
-              {lastSyncedAt && (
-                <Text type="secondary" className="text-[11px] font-medium whitespace-nowrap">
-                  Last Synced: {dayjs(lastSyncedAt).format("MMM DD, hh:mm A")}
-                </Text>
-              )}
-            </div>
-          </div>
-
-          <div className="relative flex-1 max-w-2xl flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
-            <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-            <input
-              type="text"
-              placeholder="Search drivers by name, phone or email..."
-              className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-              value={filters.search}
-              onChange={(e) => applyFilters({ search: e.target.value })}
-            />
-            <div className="absolute right-3">
-              <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-                ⌘K
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Tooltip title="Shortcut: Alt + E">
-              <Button
-                type="default"
-                icon={<DownloadOutlined />}
-                onClick={exportTemplate}
-                className="rounded-lg font-bold !bg-indigo-50 !text-indigo-600 hover:!bg-indigo-100 border-none flex items-center gap-2"
-              >
-                Template
-              </Button>
-            </Tooltip>
-
-            <Tooltip title={canCreate ? "Shortcut: Alt + I" : "You do not have permission to import data"}>
-              <span>
-                <Upload
-                  beforeUpload={handleImport}
-                  showUploadList={false}
-                  accept=".xlsx,.xls,.csv"
-                  className="import-upload"
-                  disabled={!canCreate}
-                >
-                  <Button
-                    type="primary"
-                    icon={<UploadOutlined />}
-                    loading={importing}
+      <div className="vd-page">
+        <PageHeader
+          title="Driver outreach"
+          description={
+            lastSyncedAt
+              ? `Imported driver leads · last synced ${dayjs(lastSyncedAt).format("DD MMM, h:mm A")}`
+              : "Imported driver leads and their signup progress"
+          }
+          icon={<FileSpreadsheet size={20} />}
+          actions={
+            <>
+              <Tooltip title="Download the import template (Alt + E)">
+                <Button icon={<Download size={15} />} onClick={exportTemplate}>
+                  Template
+                </Button>
+              </Tooltip>
+              <Tooltip title={canCreate ? "Import a spreadsheet (Alt + I)" : "You don't have permission to import"}>
+                <span>
+                  <Upload
+                    beforeUpload={handleImport}
+                    showUploadList={false}
+                    accept=".xlsx,.xls,.csv"
+                    className="import-upload"
                     disabled={!canCreate}
-                    className="rounded-lg font-bold border-none flex items-center !bg-gradient-to-r !from-indigo-600 !to-blue-500"
                   >
-                    Import
-                  </Button>
-                </Upload>
-              </span>
-            </Tooltip>
+                    <Button type="primary" icon={<UploadIcon size={15} />} loading={importing} disabled={!canCreate}>
+                      Import
+                    </Button>
+                  </Upload>
+                </span>
+              </Tooltip>
+              <Tooltip title={canUpdate ? "Match records with driver accounts" : "You don't have permission to sync"}>
+                <Button icon={<RefreshCcw size={15} className={syncing ? "animate-spin" : ""} />} onClick={handleSync} loading={syncing} disabled={!canUpdate}>
+                  Sync
+                </Button>
+              </Tooltip>
+              <Tooltip title="Reload">
+                <Button icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={loadData} aria-label="Reload" />
+              </Tooltip>
+            </>
+          }
+        />
 
-            <div className="w-[1px] h-6 bg-slate-200 dark:bg-slate-700 mx-1"></div>
-
-            <Tooltip title={canUpdate ? "Sync records" : "You do not have permission to sync records"}>
-              <Button
-                type="text"
-                icon={<SyncOutlined spin={syncing} />}
-                onClick={handleSync}
-                loading={syncing}
-                disabled={!canUpdate}
-                className="flex items-center gap-2 font-bold text-slate-600 dark:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700"
-              >
-                Sync
-              </Button>
-            </Tooltip>
-
-            <button
-              onClick={loadData}
-              className="w-9 h-9 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all"
-            >
-              <IoMdRefresh className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* SIDEBAR */}
-          <div className="w-[260px] flex-shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-10 shadow-[2px_0_10px_rgba(0,0,0,0.02)]">
-            <div className="flex-1 overflow-y-auto p-4 space-y-8 custom-scrollbar">
-              {/* VIEWS SECTION */}
-              <div>
-                <p className="text-[11px] font-black uppercase tracking-widest text-slate-400 px-2 mb-4">
-                  Views
-                </p>
-                <div className="flex flex-col gap-1">
-                  <ViewItem
-                    icon={<TeamOutlined />}
-                    label="All Drivers"
-                    count={drivers.length}
-                    isActive={currentView === "all"}
-                    onClick={() => setCurrentView("all")}
-                    activeColorClass="text-indigo-500"
-                    bgActiveColorClass="bg-indigo-50/80 dark:bg-indigo-900/30"
-                    badgeColorClass="bg-indigo-100 dark:bg-indigo-900/50 text-indigo-600 dark:text-indigo-400"
-                  />
-                  <ViewItem
-                    icon={<CheckCircleOutlined />}
-                    label="Active"
-                    count={drivers.filter((d) => d.status?.toLowerCase() === "active").length}
-                    isActive={currentView === "active"}
-                    onClick={() => setCurrentView("active")}
-                    activeColorClass="text-emerald-500"
-                    bgActiveColorClass="bg-emerald-50/80 dark:bg-emerald-900/30"
-                    badgeColorClass="bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400"
-                  />
-                  <ViewItem
-                    icon={<SafetyCertificateOutlined />}
-                    label="Verified"
-                    count={drivers.filter((d) => d.status?.toLowerCase() === "verified").length}
-                    isActive={currentView === "verified"}
-                    onClick={() => setCurrentView("verified")}
-                    activeColorClass="text-blue-500"
-                    bgActiveColorClass="bg-blue-50/80 dark:bg-blue-900/30"
-                    badgeColorClass="bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-400"
-                  />
-                  <ViewItem
-                    icon={<ClockCircleOutlined />}
-                    label="Pending"
-                    count={drivers.filter((d) => d.status?.toLowerCase() === "pending").length}
-                    isActive={currentView === "pending"}
-                    onClick={() => setCurrentView("pending")}
-                    activeColorClass="text-amber-500"
-                    bgActiveColorClass="bg-amber-50/80 dark:bg-amber-900/30"
-                    badgeColorClass="bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400"
-                  />
-                  <ViewItem
-                    icon={<MinusCircleOutlined />}
-                    label="Inactive"
-                    count={drivers.filter((d) => d.status?.toLowerCase() === "inactive").length}
-                    isActive={currentView === "inactive"}
-                    onClick={() => setCurrentView("inactive")}
-                    activeColorClass="text-rose-500"
-                    bgActiveColorClass="bg-rose-50/80 dark:bg-rose-900/30"
-                    badgeColorClass="bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-400"
-                  />
-                </div>
-              </div>
-
-            </div>
+        <div className="flex-1 min-h-0 flex flex-col gap-4 px-6 pb-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <StatCard label="Imported records" value={drivers.length} icon={<Users size={18} />} tone="brand" loading={loading && drivers.length === 0} />
+            <StatCard
+              label="Active / verified"
+              value={drivers.filter((d) => ["active", "verified"].includes(d.status?.toLowerCase())).length}
+              icon={<CheckCircle2 size={18} />}
+              tone="green"
+              loading={loading && drivers.length === 0}
+            />
+            <StatCard label="Pending review" value={countBy("pending")} icon={<Clock size={18} />} tone="amber" loading={loading && drivers.length === 0} />
           </div>
 
-          {/* RIGHT MAIN CONTENT */}
-          <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#0b0f19] relative h-full">
-            {/* Main Content Area */}
-            <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50 dark:bg-[#0f172a] flex flex-col gap-2 pb-20">
-
-              {/* Summary Stats Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* 1. Total Imported */}
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 flex items-center justify-center text-base bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                        <CloudUploadOutlined className="text-sm" />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest">TOTAL IMPORTED</p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">{drivers.length}</h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider">RECORDS</span>
-                      </div>
-                    </div>
-                  </div>
-                  {/* Background Icon */}
-                  <div className="absolute -bottom-2 -right-2 text-[40px] opacity-[0.06] pointer-events-none text-indigo-600 dark:text-indigo-400">
-                    <CloudUploadOutlined />
-                  </div>
-                </div>
-
-                {/* 2. Active Drivers */}
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 flex items-center justify-center text-base bg-emerald-50 dark:bg-emerald-500/10 text-emerald-500 dark:text-emerald-400">
-                        <SafetyCertificateOutlined className="text-sm" />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest">ACTIVE DRIVERS</p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {drivers.filter(d => d.status?.toLowerCase() === "active" || d.status?.toLowerCase() === "verified").length}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider">LIVE</span>
-                      </div>
-                    </div>
-                  </div>
-                  {/* Background Icon */}
-                  <div className="absolute -bottom-2 -right-2 text-[40px] opacity-[0.06] pointer-events-none text-emerald-500 dark:text-emerald-400">
-                    <SafetyCertificateOutlined />
-                  </div>
-                </div>
-
-                {/* 3. Pending Review */}
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 flex items-center justify-center text-base bg-amber-50 dark:bg-amber-500/10 text-amber-500 dark:text-amber-400">
-                        <ClockCircleOutlined className="text-sm" />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest">PENDING REVIEW</p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {drivers.filter(d => d.status?.toLowerCase() === "pending").length}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider">AWAITING</span>
-                      </div>
-                    </div>
-                  </div>
-                  {/* Background Icon */}
-                  <div className="absolute -bottom-2 -right-2 text-[40px] opacity-[0.06] pointer-events-none text-amber-500 dark:text-amber-400">
-                    <ClockCircleOutlined />
-                  </div>
-                </div>
-              </div>
-
-              {/* FILTERS TOOLBAR */}
-              <div className="bg-white dark:bg-slate-800 py-1 px-2 rounded-sm border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 shadow-sm flex-shrink-0 dark-theme-select-override">
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    State:
-                  </span>
-                  <Select
-                    mode="multiple"
-                    placeholder="All States"
-                    className="flex-1 text-xs custom-driver-select min-w-0"
-                    value={filters.state}
-                    onChange={(val) => applyFilters({ state: val })}
-                    options={Array.from(new Set(drivers.map((d) => d.state))).filter(Boolean).map((s) => ({ value: s, label: s }))}
-                    maxTagCount="responsive"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Joined Date:
-                  </span>
-                  <RangePicker
-                    className="flex-1 text-xs custom-picker-compact min-w-0"
-                    value={filters.joined_range}
-                    onChange={(dates) => applyFilters({ joined_range: dates as [dayjs.Dayjs, dayjs.Dayjs] | null })}
-                  />
-                </div>
-
+          <section className="vd-card flex-1 min-h-[420px] flex flex-col overflow-hidden">
+            <div className="vd-toolbar flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+              <SegmentedTabs
+                value={currentView}
+                onChange={(k) => {
+                  setCurrentView(k);
+                  setCurrentPage(1);
+                }}
+                items={[
+                  { key: "all", label: "All", count: drivers.length },
+                  { key: "active", label: "Active", count: countBy("active") },
+                  { key: "verified", label: "Verified", count: countBy("verified") },
+                  { key: "pending", label: "Pending", count: countBy("pending") },
+                  { key: "inactive", label: "Inactive", count: countBy("inactive") },
+                ]}
+              />
+              <SearchInput
+                value={filters.search}
+                onChange={(search) => applyFilters({ search })}
+                placeholder="Search name, phone or email…"
+                className="w-full sm:w-64"
+              />
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
+                <Select
+                  mode="multiple"
+                  placeholder="State"
+                  className="min-w-[150px]"
+                  value={filters.state}
+                  onChange={(val) => applyFilters({ state: val })}
+                  options={Array.from(new Set(drivers.map((d) => d.state))).filter(Boolean).map((s) => ({ value: s, label: s }))}
+                  maxTagCount="responsive"
+                  allowClear
+                />
+                <RangePicker
+                  value={filters.joined_range}
+                  placeholder={["Joined from", "to"]}
+                  onChange={(dates) => applyFilters({ joined_range: dates as [dayjs.Dayjs, dayjs.Dayjs] | null })}
+                />
                 {hasActiveFilters && (
-                  <Button
-                    type="text"
-                    danger
-                    icon={<CloseCircleOutlined />}
-                    className="text-[11px] font-bold uppercase tracking-wider"
-                    onClick={() => setFilters({ search: "", status: [], state: [], joined_range: null })}
-                  >
+                  <Button type="text" icon={<X size={14} />} onClick={() => setFilters({ search: "", status: [], state: [], joined_range: null })}>
                     Clear
                   </Button>
                 )}
               </div>
-
-              <div className="flex-1 overflow-hidden p-0 flex flex-col gap-6">
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-white dark:bg-slate-800 rounded-lg">
-                  <div className="outreach-table-container rounded-t-lg border-t border-slate-100 dark:border-slate-700">
-                    <Table
-                      columns={columns}
-                      dataSource={filteredDrivers}
-                      loading={importing || loading}
-                      pagination={{ position: ["none"], current: currentPage, pageSize: pageSize }}
-                      tableLayout="fixed"
-                      size="small"
-                      className="premium-table-flat"
-                      rowClassName={(_, index) =>
-                        (index || 0) % 2 === 0
-                          ? "driver-row-even"
-                          : "driver-row-odd"
-                      }
-                      scroll={{ x: 1200, y: "calc(100vh - 480px)" }}
-                      rowKey={(record, index) => (record?.phone || index || 0).toString() + (index || 0)}
-                      locale={{
-                        emptyText: (
-                          <div className="py-12">
-                            <Empty
-                              image={Empty.PRESENTED_IMAGE_SIMPLE}
-                              description={
-                                <div className="flex flex-col gap-2">
-                                  <Text className="text-slate-400 dark:text-slate-500 font-medium">
-                                    No driver data found
-                                  </Text>
-                                  {canCreate ? (
-                                    <Text type="secondary" className="text-[12px]">
-                                      Please export the template and import your data to get started.
-                                    </Text>
-                                  ) : (
-                                    <Text type="secondary" className="text-[12px]">
-                                      No driver records are available. Contact an administrator to import data.
-                                    </Text>
-                                  )}
-                                </div>
-                              }
-                            />
-                          </div>
-                        ),
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Sticky Pagination Footer */}
-              <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                  Showing {filteredDrivers.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-                  {Math.min(currentPage * pageSize, filteredDrivers.length)} of {filteredDrivers.length} drivers
-                </span>
-                <Pagination
-                  current={currentPage}
-                  pageSize={pageSize}
-                  total={filteredDrivers.length}
-                  onChange={(page, size) => {
-                    setCurrentPage(page);
-                    setPageSize(size);
-                  }}
-                  showSizeChanger
-                  pageSizeOptions={[10, 15, 20, 50, 100]}
-                  size="small"
-                />
-              </div>
             </div>
-          </div>
+
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <Table
+                columns={columns}
+                dataSource={filteredDrivers}
+                loading={importing || loading}
+                pagination={{ position: ["none"], current: currentPage, pageSize: pageSize }}
+                tableLayout="fixed"
+                className="vd-table"
+                scroll={{ x: 1200, y: "calc(100vh - 440px)" }}
+                rowKey={(record, index) => (record?.phone || index || 0).toString() + (index || 0)}
+                locale={{
+                  emptyText: (
+                    <EmptyState
+                      icon={<FileSpreadsheet size={20} />}
+                      title="No outreach records"
+                      description={
+                        canCreate
+                          ? "Download the template, fill it in, then import it to get started."
+                          : "No records yet. Ask an administrator to import data."
+                      }
+                    />
+                  ),
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-gray-100 dark:border-gray-800">
+              <span className="text-[12px] text-gray-500 dark:text-gray-400 tabular-nums">
+                Showing <b className="text-gray-700 dark:text-gray-200">{rangeStart}–{rangeEnd}</b> of{" "}
+                <b className="text-gray-700 dark:text-gray-200">{filteredDrivers.length}</b> records
+              </span>
+              <Pagination
+                current={currentPage}
+                pageSize={pageSize}
+                total={filteredDrivers.length}
+                onChange={(page, size) => {
+                  setCurrentPage(page);
+                  setPageSize(size);
+                }}
+                showSizeChanger
+                pageSizeOptions={[10, 15, 20, 50, 100]}
+                size="small"
+              />
+            </div>
+          </section>
         </div>
       </div>
     </>

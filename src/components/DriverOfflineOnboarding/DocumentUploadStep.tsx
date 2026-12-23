@@ -294,12 +294,12 @@ const DocumentUploadStep: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-3 pb-4 border-b border-slate-200 dark:border-slate-700">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white shadow-lg shadow-amber-500/25">
+      <div className="flex items-center gap-3 pb-4 border-b border-gray-100 dark:border-gray-800">
+        <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-700 dark:text-brand-300">
           <FileTextOutlined className="text-lg" />
         </div>
         <div>
-          <h3 className="text-base font-bold text-slate-800 dark:text-white m-0">
+          <h3 className="!m-0 text-[16px] font-semibold text-gray-900 dark:text-gray-50">
             Document Upload
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 m-0">
@@ -319,25 +319,25 @@ const DocumentUploadStep: React.FC<Props> = ({
           return (
             <div
               key={config.type}
-              className={`p-5 rounded-2xl border ${
+              className={`p-5 rounded-xl border ${
                 docError
                   ? "border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-900/10"
-                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50"
+                  : "border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900"
               } transition-all`}
             >
               {/* Card Header */}
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
                   <div
-                    className={`w-9 h-9 rounded-lg bg-gradient-to-br ${config.color} flex items-center justify-center text-white text-sm shadow-md ${config.shadow}`}
+                    className="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-700 dark:text-brand-300 text-sm"
                   >
                     {config.icon}
                   </div>
                   <div>
-                    <h4 className="text-sm font-bold text-slate-800 dark:text-white m-0">
+                    <h4 className="!m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50">
                       {config.label}
                     </h4>
-                    <span className="text-[10px] text-slate-400 font-medium">
+                    <span className="text-[12px] text-gray-400">
                       {config.optional ? "Optional" : "Required"}
                     </span>
                   </div>
@@ -352,7 +352,7 @@ const DocumentUploadStep: React.FC<Props> = ({
               {/* Document Number Input */}
               {config.type !== "profile_selfie" && (
                 <div className="mb-4">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5 block">
+                  <label className="text-[12px] font-medium text-gray-600 dark:text-gray-400 mb-1.5 block">
                     Document Number
                   </label>
                   <Input

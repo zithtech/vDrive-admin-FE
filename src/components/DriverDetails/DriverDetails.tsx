@@ -4,10 +4,8 @@ import {
   Tag,
   Typography,
   Button,
-  Space,
   Tooltip,
   Avatar,
-  Rate,
   Modal,
   Form,
   Input,
@@ -19,6 +17,7 @@ import {
   Progress,
   Image,
   Dropdown,
+  Segmented,
 } from "antd";
 import type { MenuProps } from "antd";
 import dayjs from "dayjs";
@@ -45,32 +44,39 @@ import {
   calculatePerformanceMetrics,
   type PerformanceMetrics,
 } from "../../utilities/performanceUtils";
-const { Text, Title } = Typography;
+const { Text } = Typography;
 import {
-  UserOutlined,
-  FileTextOutlined,
-  BarChartOutlined,
-  LineChartOutlined,
-  EditOutlined,
-  CloseOutlined,
   CloseCircleOutlined,
   SyncOutlined,
   CheckCircleOutlined,
-  PhoneOutlined,
-  MailOutlined,
-  ClockCircleOutlined,
-  DownloadOutlined,
-  EyeOutlined,
   StopOutlined,
-  SafetyCertificateOutlined,
-  CalendarOutlined,
-  EnvironmentOutlined,
-  WalletOutlined,
-  RocketOutlined,
   HistoryOutlined,
-  SettingOutlined,
 } from "@ant-design/icons";
 import { capitalize } from "../../utilities/capitalize";
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Ban,
+  BarChart3,
+  CheckCheck,
+  ChevronDown,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  History,
+  Info,
+  PauseCircle,
+  Pencil,
+  Route,
+  Star,
+  UserRound,
+  Wallet,
+  X,
+} from "lucide-react";
+import { Badge, EmptyState, Field, MiniStat, SectionCard, type Tone } from "../ui";
+import { isDriverOnline, DRIVER_STATUS_TONE, formatStatusLabel } from "../../utils/driverStatus";
+import { getSignupSourceBadge } from "../../utils/driverSource";
 import "./DriverDetails.css";
 
 export const getMediaUrl = (path: any) => {
@@ -381,25 +387,12 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
         destroyOnClose={true}
         className="driver-details-drawer"
       >
-        <div className="flex flex-col items-center justify-center h-full p-8 text-center bg-gray-50 dark:bg-slate-900">
-          <div className="bg-white dark:bg-slate-800 p-12 rounded-3xl shadow-sm border border-gray-100 dark:border-slate-700">
-            <UserOutlined style={{ fontSize: 64, color: "#cbd5e1", marginBottom: 24 }} />
-            <Title level={3} className="text-gray-400 dark:text-slate-500">
-              Driver Not Found
-            </Title>
-            <Text type="secondary" className="text-lg">
-              We couldn't find the details for this driver. <br /> Please try refreshing the list.
-            </Text>
-            <Button
-              type="primary"
-              size="large"
-              onClick={onClose}
-              className="mt-8 px-8 h-12 rounded-xl text-lg font-medium"
-            >
-              Close
-            </Button>
-          </div>
-        </div>
+        <EmptyState
+          icon={<UserRound size={20} />}
+          title="Driver not found"
+          description="We couldn't load this driver. Refresh the list and try again."
+          action={<Button onClick={onClose}>Close</Button>}
+        />
       </Drawer>
     );
   }
@@ -587,167 +580,114 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
     }
   };
 
+  const fullName =
+    driver?.first_name || driver?.last_name
+      ? `${driver.first_name || ""} ${driver.last_name || ""}`.trim()
+      : driver?.full_name || "Unnamed driver";
+  const displayId = driver?.t2driver || driver?.driverId || driver?.driver_id || driver?.id || "";
+  const online = isDriverOnline(driver);
+  const formatDate = (d?: string | null, fmt = "DD MMM YYYY") => (d ? dayjs(d).format(fmt) : undefined);
+  const addressText = [driver?.address?.street, driver?.address?.city, driver?.address?.state]
+    .filter(Boolean)
+    .join(", ")
+    .concat(driver?.address?.pincode ? ` – ${driver.address.pincode}` : "");
+  const sourceBadge = getSignupSourceBadge(driver?.signup_source);
+  const insuranceExpired = driver?.vehicle?.insurance_expiry
+    ? dayjs(driver.vehicle.insurance_expiry).isBefore(dayjs())
+    : false;
+
+  const openEditProfile = () => {
+    let firstName = driver?.first_name || "";
+    let lastName = driver?.last_name || "";
+    if (!firstName && !lastName && driver?.full_name) {
+      const names = driver.full_name.split(" ");
+      firstName = names[0];
+      lastName = names.slice(1).join(" ");
+    }
+    form.setFieldsValue({
+      ...driver,
+      first_name: firstName,
+      last_name: lastName,
+      date_of_birth:
+        driver?.dob || driver?.date_of_birth ? dayjs(driver.dob || driver.date_of_birth) : null,
+    });
+    setIsEditModalOpen(true);
+  };
+
   const basicInfo = (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {driver && <OnboardingStageStepper driver={driver} />}
-      <div className="content-card p-6">
-        <div className="flex justify-between items-start mb-6">
-          <Title
-            level={4}
-            className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
-          >
-            <UserOutlined className="text-blue-500" /> Driver Information
-          </Title>
-          {canUpdateDriver && (
-            <Button
-              type="text"
-              icon={<EditOutlined />}
-              onClick={() => {
-                let firstName = driver?.first_name || "";
-                let lastName = driver?.last_name || "";
 
-                if (!firstName && !lastName && driver?.full_name) {
-                  const names = driver.full_name.split(" ");
-                  firstName = names[0];
-                  lastName = names.slice(1).join(" ");
-                }
-
-                form.setFieldsValue({
-                  ...driver,
-                  first_name: firstName,
-                  last_name: lastName,
-                  date_of_birth:
-                    driver?.dob || driver?.date_of_birth
-                      ? dayjs(driver.dob || driver.date_of_birth)
-                      : null,
-                });
-                setIsEditModalOpen(true);
-              }}
-              className="flex items-center gap-2 text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg font-medium px-4 h-9"
-            >
-              Edit Profile
+      <SectionCard
+        title="Personal details"
+        action={
+          canUpdateDriver && (
+            <Button size="small" icon={<Pencil size={13} />} onClick={openEditProfile}>
+              Edit
             </Button>
-          )}
-        </div>
+          )
+        }
+      >
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 m-0">
+          <Field label="Full name" value={fullName} />
+          <Field label="Membership" value={capitalize(driver?.role || "normal")} />
+          <Field label="Phone" value={driver?.phone_number} />
+          <Field label="Alternate phone" value={driver?.alternate_contact} />
+          <Field label="Email" value={driver?.email} />
+          <Field label="Gender" value={driver?.gender ? capitalize(driver.gender) : undefined} />
+          <Field label="Date of birth" value={formatDate(driver?.dob || driver?.date_of_birth)} />
+          <Field label="Language" value={driver?.language ? capitalize(driver.language) : undefined} />
+          <Field label="Address" value={addressText || undefined} className="col-span-2" />
+        </dl>
+      </SectionCard>
 
-        <div className="info-grid">
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <UserOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Full Name</span>
-              <span className="info-value font-bold text-lg">
-                {driver?.first_name || driver?.last_name
-                  ? `${driver.first_name || ""} ${driver.last_name || ""}`.trim()
-                  : driver?.full_name || "N/A"}
-              </span>
-              {driver?.t2driver && (
-                <span className="text-[10px] font-bold bg-blue-50 text-blue-600 px-2 py-0.5 rounded mt-1 inline-block w-fit">
-                  ID: {driver.t2driver}
-                </span>
-              )}
-            </div>
-          </div>
+      <SectionCard title="Vehicle">
+        {driver?.vehicle ? (
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-4 m-0">
+            <Field
+              label="Registration number"
+              value={
+                driver.vehicle.vehicle_number && (
+                  <span className="font-mono tracking-wide">{driver.vehicle.vehicle_number}</span>
+                )
+              }
+            />
+            <Field label="Model" value={driver.vehicle.vehicle_model} />
+            <Field label="Type" value={driver.vehicle.vehicle_type ? capitalize(driver.vehicle.vehicle_type) : undefined} />
+            <Field label="Fuel" value={driver.vehicle.fuel_type ? capitalize(driver.vehicle.fuel_type) : undefined} />
+            <Field label="Registered on" value={formatDate(driver.vehicle.registration_date)} />
+            <Field
+              label="Insurance expiry"
+              value={
+                driver.vehicle.insurance_expiry && (
+                  <span className="inline-flex items-center gap-2">
+                    {formatDate(driver.vehicle.insurance_expiry)}
+                    {insuranceExpired && <Badge tone="red">Expired</Badge>}
+                  </span>
+                )
+              }
+            />
+          </dl>
+        ) : (
+          <p className="m-0 text-[13px] text-gray-400">No vehicle details on file.</p>
+        )}
+      </SectionCard>
 
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <RocketOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Role & Status</span>
-              <Space direction="vertical" size={4} className="mt-1">
-                <Tag color="purple" className="premium-tag rounded-lg px-3 m-0">
-                  {capitalize(driver?.role || "Normal")}
-                </Tag>
-                {driver?.onboarding_status && (
-                  <Tag color="blue" className="rounded-lg text-[10px] m-0">
-                    Onboarding: {capitalize(driver.onboarding_status)}
-                  </Tag>
-                )}
-              </Space>
-            </div>
-          </div>
-
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <PhoneOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Phone Number</span>
-              <span className="info-value">{driver?.phone_number || "N/A"}</span>
-              <Text type="secondary" className="text-[10px]">
-                Primary Contact
-              </Text>
-            </div>
-          </div>
-
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <PhoneOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Alt Phone Number</span>
-              <span className="info-value">{driver?.alternate_contact || "N/A"}</span>
-              <Text type="secondary" className="text-[10px]">
-                Alternative Contact
-              </Text>
-            </div>
-          </div>
-
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <MailOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Email Address</span>
-              <span className="info-value truncate max-w-[180px]">{driver?.email || "N/A"}</span>
-            </div>
-          </div>
-
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <CalendarOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Date of Birth</span>
-              <span className="info-value">
-                {driver?.dob || driver?.date_of_birth
-                  ? dayjs(driver.dob || driver.date_of_birth).format("MMM D, YYYY")
-                  : "N/A"}
-              </span>
-            </div>
-          </div>
-
-          <div className="info-item">
-            <div className="info-icon-wrapper">
-              <EnvironmentOutlined />
-            </div>
-            <div className="info-content">
-              <span className="info-label">Address</span>
-              <span className="info-value text-xs">
-                {driver?.address?.street}, {driver?.address?.city},<br />
-                {driver?.address?.state} - {driver?.address?.pincode}
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="content-card p-4 bg-blue-50/30 dark:bg-blue-900/20 border-blue-100/50 dark:border-blue-800/30">
-          <span className="info-label text-blue-400 dark:text-blue-300">Account Created</span>
-          <p className="m-0 text-sm font-bold text-blue-900 dark:text-blue-100 mt-1">
-            {driver?.created_at ? dayjs(driver.created_at).format("MMMM D, YYYY") : "N/A"}
-          </p>
-        </div>
-        <div className="content-card p-4 bg-indigo-50/30 dark:bg-indigo-900/20 border-indigo-100/50 dark:border-indigo-800/30">
-          <span className="info-label text-indigo-400 dark:text-indigo-300">Last Updated</span>
-          <p className="m-0 text-sm font-bold text-indigo-900 dark:text-indigo-100 mt-1">
-            {driver?.updated_at ? dayjs(driver.updated_at).format("MMMM D, YYYY") : "N/A"}
-          </p>
-        </div>
-      </div>
+      <SectionCard title="Account">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 m-0">
+          <Field label="Signup source" value={sourceBadge?.label.replace(/^[^\p{L}]+/u, "")} />
+          <Field
+            label="Onboarding status"
+            value={driver?.onboarding_status ? formatStatusLabel(driver.onboarding_status) : undefined}
+          />
+          <Field label="Account created" value={formatDate(driver?.created_at)} />
+          <Field label="Last updated" value={formatDate(driver?.updated_at)} />
+          <Field
+            label="Last active"
+            value={formatDate(driver?.availability?.last_active || driver?.performance?.last_active, "DD MMM YYYY, h:mm A")}
+          />
+        </dl>
+      </SectionCard>
     </div>
   );
 
@@ -789,448 +729,235 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
     }
   };
 
+  const DOC_STATUS_TONE: Record<string, Tone> = {
+    verified: "green",
+    pending: "amber",
+    pending_verification: "amber",
+    submitted: "sky",
+    rejected: "red",
+  };
+
+  const getDocFiles = (rawDoc: any): { label: string; url: string }[] => {
+    let url = rawDoc?.document_url;
+    if (typeof url === "string" && url.startsWith("{")) {
+      try {
+        url = JSON.parse(url);
+      } catch {
+        /* keep as string */
+      }
+    }
+    if (!url) return [];
+    if (typeof url === "object" && (url.front || url.back)) {
+      return [
+        ...(url.front ? [{ label: "Front", url: getMediaUrl(url.front) }] : []),
+        ...(url.back ? [{ label: "Back", url: getMediaUrl(url.back) }] : []),
+      ];
+    }
+    const single = typeof url === "string" ? url : url?.url;
+    return single ? [{ label: "Document", url: getMediaUrl(single) }] : [];
+  };
+
+  const docList = driver?.documents || [];
+  const verifiedDocCount = docList.filter((d: any) => d.license_status === "verified").length;
+
   const documents = (
-    <div className="grid grid-cols-1 gap-4">
-      {driver?.documents && driver.documents.some((d: any) => d.license_status !== "verified") && (
-        <div className="flex justify-end mb-2">
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50">Documents</p>
+          <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">
+            {verifiedDocCount} of {docList.length} verified
+          </p>
+        </div>
+        {canUpdateDriver && docList.some((d: any) => d.license_status !== "verified") && (
           <Button
             type="primary"
-            icon={<CheckCircleOutlined />}
+            icon={<CheckCheck size={15} />}
             onClick={handleBulkVerify}
             loading={loadingAction === "bulk-verify"}
-            className="bg-green-600 hover:bg-green-700 border-none shadow-md rounded-xl px-6 h-10 font-bold"
           >
-            Verify All Documents
+            Verify all
           </Button>
-        </div>
-      )}
-      {driver?.documents?.map((originalDoc: any) => {
-        const doc = { ...originalDoc };
-        if (typeof doc.document_url === "string" && doc.document_url.startsWith("{")) {
-          try { doc.document_url = JSON.parse(doc.document_url); } catch (e) { }
-        }
-        return (
-          <div key={doc?.document_id} className="content-card p-2 document-preview-card">
-            <div className="flex justify-between items-start mb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-blue-50 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400">
-                  <FileTextOutlined />
-                </div>
-                <div>
-                  <Title level={5} className="m-0 text-gray-800 dark:text-slate-100">
-                    {capitalize(doc?.document_type?.replace(/_/g, " "))} Document
-                  </Title>
-                  {!doc?.document_type?.toLowerCase().includes("selfie") &&
-                    !doc?.document_type?.toLowerCase().includes("police") && (
-                      <Text type="secondary" className="text-[10px] font-mono tracking-wider">
-                        #{doc?.extracted_data?.extracted_number || doc?.document_number || "N/A"}
-                      </Text>
-                    )}
-                </div>
-              </div>
-              <div className="flex flex-col items-end gap-2">
-                <Tag color={getStatusColor(doc?.license_status)} className="status-badge m-0">
-                  {capitalize(doc?.license_status)}
-                </Tag>
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<HistoryOutlined />}
-                  onClick={() => handleShowHistory(doc.document_id || doc.id, doc.document_type)}
-                  className="text-[10px] h-auto p-0 flex items-center gap-1 opacity-70 hover:opacity-100"
-                >
-                  View History
-                </Button>
-              </div>
-            </div>
+        )}
+      </div>
 
-            <div className="flex flex-col gap-2 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl border border-slate-100 dark:border-slate-700">
-              <div className="flex items-center gap-3">
-                {doc?.document_url ? (
+      {docList.length === 0 ? (
+        <div className="vd-card">
+          <EmptyState icon={<FileText size={20} />} title="No documents uploaded" description="Documents appear here once the driver submits them." />
+        </div>
+      ) : (
+        docList.map((doc: any) => {
+          const docId = doc.document_id || doc.id;
+          const files = getDocFiles(doc);
+          const type = (doc?.document_type || "").toLowerCase();
+          const showNumber = !type.includes("selfie") && !type.includes("police");
+          const isLicense = type.includes("license") || type.includes("dl");
+          const expiry = doc?.extracted_data?.extracted_expiry || (doc?.expiry_date ? dayjs(doc.expiry_date).format("DD MMM YYYY") : null);
+          const status = (doc?.license_status || "pending").toLowerCase();
+          return (
+            <div key={docId} className="vd-card p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 flex items-center justify-center shrink-0">
+                    <FileText size={17} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50 truncate">
+                      {capitalize((doc?.document_type || "Document").replace(/_/g, " "))}
+                    </p>
+                    <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400 flex flex-wrap gap-x-2">
+                      {showNumber && (
+                        <span className="font-mono">
+                          {doc?.extracted_data?.extracted_number || doc?.document_number || "No number"}
+                        </span>
+                      )}
+                      {isLicense && expiry && <span>Expires {expiry}</span>}
+                    </p>
+                  </div>
+                </div>
+                <Badge tone={DOC_STATUS_TONE[status] || "gray"} dot>
+                  {formatStatusLabel(status)}
+                </Badge>
+              </div>
+
+              {status === "rejected" && doc?.rejection_reason && (
+                <div className="mt-3 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[12px] px-3 py-2">
+                  <b>Rejected:</b> {doc.rejection_reason}
+                </div>
+              )}
+
+              <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-800 flex flex-wrap items-center gap-2">
+                {files.length === 0 ? (
+                  <span className="text-[12px] text-gray-400 italic">No file uploaded</span>
+                ) : (
                   <>
-                    {typeof doc.document_url === "object" &&
-                      doc.document_url !== null &&
-                      (doc.document_url.front || doc.document_url.back) ? (
-                      <>
-                        {doc.document_url.front && (
-                          <Button
-                            type="primary"
-                            ghost
-                            icon={<EyeOutlined />}
-                            onClick={() => {
-                              setPreviewDoc({
-                                url: getMediaUrl(doc.document_url.front),
-                                type: `${doc?.document_type} (Front)`,
-                              });
-                              setIsPreviewModalOpen(true);
-                            }}
-                            className="font-semibold rounded-lg dark:!text-blue-400 dark:!border-blue-500 dark:hover:!text-blue-300 dark:hover:!border-blue-400"
-                          >
-                            View Front
-                          </Button>
-                        )}
-                        {doc.document_url.back && (
-                          <Button
-                            type="primary"
-                            ghost
-                            icon={<EyeOutlined />}
-                            onClick={() => {
-                              setPreviewDoc({
-                                url: getMediaUrl(doc.document_url.back),
-                                type: `${doc?.document_type} (Back)`,
-                              });
-                              setIsPreviewModalOpen(true);
-                            }}
-                            className="font-semibold rounded-lg dark:!text-blue-400 dark:!border-blue-500 dark:hover:!text-blue-300 dark:hover:!border-blue-400"
-                          >
-                            View Back
-                          </Button>
-                        )}
-                      </>
-                    ) : (
+                    {files.map((f) => (
                       <Button
-                        type="primary"
-                        ghost
-                        icon={<EyeOutlined />}
+                        key={f.label}
+                        size="small"
+                        icon={<Eye size={13} />}
                         onClick={() => {
                           setPreviewDoc({
-                            url: getMediaUrl(
-                              typeof doc.document_url === "string"
-                                ? doc.document_url
-                                : doc.document_url?.url,
-                            ),
-                            type: doc?.document_type,
+                            url: f.url,
+                            type: f.label === "Document" ? doc?.document_type : `${doc?.document_type} (${f.label})`,
                           });
                           setIsPreviewModalOpen(true);
                         }}
-                        className="font-semibold rounded-lg dark:!text-blue-400 dark:!border-blue-500 dark:hover:!text-blue-300 dark:hover:!border-blue-400"
                       >
-                        View Document
+                        {f.label === "Document" ? "View" : `View ${f.label.toLowerCase()}`}
                       </Button>
-                    )}
+                    ))}
+                    <Tooltip title="Open original file(s)">
+                      <Button
+                        size="small"
+                        type="text"
+                        icon={<Download size={13} />}
+                        onClick={() => files.forEach((f) => window.open(f.url, "_blank"))}
+                      />
+                    </Tooltip>
                   </>
-                ) : (
-                  <Text type="secondary" className="text-[12px] italic">
-                    No document file
-                  </Text>
                 )}
-
-                {doc?.document_url && (
+                <Tooltip title="Review history">
                   <Button
-                    type="default"
-                    icon={<DownloadOutlined />}
-                    onClick={() => {
-                      if (typeof doc?.document_url === "object" && doc.document_url !== null) {
-                        if (doc.document_url.front)
-                          window.open(getMediaUrl(doc.document_url.front), "_blank");
-                        if (doc.document_url.back)
-                          window.open(getMediaUrl(doc.document_url.back), "_blank");
-                      } else {
-                        window.open(
-                          getMediaUrl(
-                            typeof doc?.document_url === "string"
-                              ? doc.document_url
-                              : doc?.document_url?.url,
-                          ),
-                          "_blank",
-                        );
-                      }
-                    }}
-                    className="rounded-lg font-semibold dark:!bg-slate-700 dark:!text-slate-200 dark:!border-slate-600 dark:hover:!bg-slate-600 dark:hover:!text-white dark:hover:!border-slate-500"
-                  >
-                    Download
-                  </Button>
+                    size="small"
+                    type="text"
+                    icon={<History size={13} />}
+                    onClick={() => handleShowHistory(docId, doc.document_type)}
+                  />
+                </Tooltip>
+
+                {canUpdateDriver && status !== "verified" && (
+                  <div className="ml-auto flex gap-2">
+                    <Button
+                      size="small"
+                      danger
+                      loading={loadingAction === `reject-${docId}`}
+                      onClick={() => setRejectModalDoc({ id: docId, type: doc.document_type || doc.type })}
+                    >
+                      Reject
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      className="!bg-emerald-600 hover:!bg-emerald-700"
+                      loading={loadingAction === `approve-${docId}`}
+                      onClick={() => handleDocumentApprove(docId)}
+                    >
+                      Approve
+                    </Button>
+                  </div>
                 )}
               </div>
-              <div>
-                {(doc?.document_type?.toLowerCase().includes("license") ||
-                  doc?.document_type?.toLowerCase().includes("dl")) && (
-                    <div className="flex items-center gap-2 bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0">
-                      <CalendarOutlined className="text-red-400" />
-                      <div className="flex items-center gap-2">
-                        <Text
-                          type="secondary"
-                          className="text-[10px] uppercase font-bold tracking-tighter whitespace-nowrap"
-                        >
-                          Expiry:
-                        </Text>
-                        <Text strong className="text-[12px] whitespace-nowrap">
-                          {doc?.extracted_data?.extracted_expiry
-                            ? doc.extracted_data.extracted_expiry
-                            : doc?.expiry_date
-                              ? dayjs(doc.expiry_date).format("MMM D, YYYY")
-                              : "N/A"}
-                        </Text>
-                      </div>
-                    </div>
-                  )}
-              </div>
             </div>
-
-            <div className="flex justify-end items-center pt-3 mt-4 border-t border-gray-100 gap-3">
-              {doc?.license_status !== "verified" && (
-                <>
-                  <Button
-                    danger
-                    ghost
-                    icon={<CloseCircleOutlined />}
-                    loading={loadingAction === `reject-${doc.document_id || doc.id}`}
-                    onClick={() =>
-                      setRejectModalDoc({
-                        id: doc.document_id || doc.id,
-                        type: doc.document_type || doc.type,
-                      })
-                    }
-                    className="rounded-xl px-6"
-                  >
-                    Reject
-                  </Button>
-                  <Button
-                    type="primary"
-                    icon={<CheckCircleOutlined />}
-                    className="bg-green-600 hover:bg-green-700 border-none shadow-sm rounded-xl px-6"
-                    loading={loadingAction === `approve-${doc.document_id || doc.id}`}
-                    onClick={() => handleDocumentApprove(doc.document_id || doc.id)}
-                  >
-                    Approve
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        );
-      })}
+          );
+        })
+      )}
     </div>
   );
+
+  const periodOptions: Period[] = ["Today", "Week", "Month"];
+  const inr = (n: number | string | undefined, digits = 0) =>
+    `₹${Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: 2 })}`;
 
   const performance = (
-    <div className="space-y-6">
-      <div className="content-card p-6">
-        <div className="flex justify-between items-center mb-6">
-          <Title
-            level={4}
-            className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
-          >
-            <BarChartOutlined className="text-blue-500" /> Performance Analytics
-          </Title>
-          <Radio.Group
-            value={perfPeriod}
-            onChange={(e) => setPerfPeriod(e.target.value)}
-            buttonStyle="solid"
-            size="small"
-            className="period-toggle"
-          >
-            <Radio.Button value="Today">Today</Radio.Button>
-            <Radio.Button value="Week">Week</Radio.Button>
-            <Radio.Button value="Month">Month</Radio.Button>
-          </Radio.Group>
+    <SectionCard
+      title="Performance"
+      description="Based on trips in the selected period"
+      action={
+        <Segmented
+          size="small"
+          options={periodOptions}
+          value={perfPeriod}
+          onChange={(v) => setPerfPeriod(v as Period)}
+        />
+      }
+    >
+      {isPerfLoading ? (
+        <div className="flex justify-center py-12">
+          <Spin />
         </div>
-
-        {isPerfLoading ? (
-          <div className="flex justify-center items-center py-12">
-            <Spin size="large" />
-          </div>
-        ) : (
-          <>
-            <div className="flex flex-col items-center justify-center mb-8">
-              <div className="perf-score-container">
-                <Progress
-                  type="dashboard"
-                  percent={dynamicMetrics?.completionRate || 0}
-                  strokeColor={{ "0%": "#2563EB", "100%": "#3B82F6" }}
-                  width={160}
-                  strokeWidth={10}
-                  gapDegree={60}
-                  format={(percent) => (
-                    <div className="flex flex-col items-center">
-                      <span className="text-3xl font-extrabold text-gray-800 dark:text-slate-100">
-                        {percent}%
-                      </span>
-                      <span className="text-[10px] text-gray-400 dark:text-slate-500 font-bold uppercase tracking-widest mt-1">
-                        Score
-                      </span>
-                    </div>
-                  )}
-                />
-              </div>
-              <Text type="secondary" className="mt-4 text-center text-sm px-8 max-w-xs mx-auto">
-                Overall performance based on accepted and completed trips for the selected period.
-              </Text>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 mb-6">
-              <div className="stat-box perf-metric-card bg-emerald-50 dark:bg-emerald-900/20 border-emerald-100 dark:border-emerald-800/30 flex items-center gap-2 p-4">
-                <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center">
-                  <WalletOutlined className="text-emerald-600 dark:text-emerald-400 text-lg" />
-                </div>
-                <div>
-                  <Text
-                    type="secondary"
-                    className="info-label text-[10px] text-emerald-600 dark:text-emerald-400"
-                  >
-                    Earnings
-                  </Text>
-                  <div className="text-xl font-bold text-emerald-800 dark:text-emerald-100 mt-0.5 perf-stat-value">
-                    ₹{(dynamicMetrics?.totalEarnings || 0).toLocaleString("en-IN")}
-                  </div>
-                </div>
-              </div>
-
-              <div className="stat-box perf-metric-card bg-blue-50 dark:bg-blue-900/20 border-blue-100 dark:border-blue-800/30 flex items-center gap-2 p-4">
-                <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center">
-                  <ClockCircleOutlined className="text-blue-600 dark:text-blue-400 text-lg" />
-                </div>
-                <div>
-                  <Text
-                    type="secondary"
-                    className="info-label text-[10px] text-blue-600 dark:text-blue-400"
-                  >
-                    Online Time
-                  </Text>
-                  <div className="text-xl font-bold text-blue-800 dark:text-blue-100 mt-0.5 perf-stat-value">
-                    {((dynamicMetrics?.onlineMinutes || 0) / 60).toFixed(1)}h
-                  </div>
-                </div>
-              </div>
-
-              <div className="stat-box perf-metric-card bg-amber-50 dark:bg-amber-900/20 border-amber-100 dark:border-amber-800/30 flex items-center gap-2 p-4">
-                <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/40 flex items-center justify-center">
-                  <UserOutlined className="text-amber-600 dark:text-amber-400 text-lg" />
-                </div>
-                <div>
-                  <Text
-                    type="secondary"
-                    className="info-label text-[10px] text-amber-600 dark:text-amber-400"
-                  >
-                    Rating
-                  </Text>
-                  <div className="text-xl font-bold text-amber-800 dark:text-amber-100 mt-0.5 flex items-center gap-1 perf-stat-value">
-                    {Number(dynamicMetrics?.rating || driver?.rating || 0).toFixed(1)}
-                    <Rate
-                      disabled
-                      allowHalf
-                      value={Number(dynamicMetrics?.rating || driver?.rating || 0)}
-                      style={{ fontSize: 12, marginLeft: 4 }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="stat-box perf-metric-card bg-purple-50 dark:bg-purple-900/20 border-purple-100 dark:border-purple-800/30 flex items-center gap-2 p-4">
-                <div className="w-10 h-10 rounded-full bg-purple-100 dark:bg-purple-900/40 flex items-center justify-center">
-                  <CheckCircleOutlined className="text-purple-600 dark:text-purple-400 text-lg" />
-                </div>
-                <div>
-                  <Text
-                    type="secondary"
-                    className="info-label text-[10px] text-purple-600 dark:text-purple-400"
-                  >
-                    Acceptance
-                  </Text>
-                  <div className="text-xl font-bold text-purple-800 dark:text-purple-100 mt-0.5 perf-stat-value">
-                    {dynamicMetrics?.acceptanceRate || 0}%
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="perf-summary-bar mb-6">
-              <div className="perf-summary-item">
-                <Text type="secondary" className="text-[10px] uppercase font-bold block mb-1">
-                  Total
-                </Text>
-                <Text className="text-lg font-bold text-gray-700 dark:text-slate-200 perf-stat-value">
-                  {dynamicMetrics?.totalTrips || 0}
-                </Text>
-              </div>
-              <div className="perf-summary-item">
-                <Text
-                  type="secondary"
-                  className="text-[10px] uppercase font-bold text-green-600 dark:text-green-400 block mb-1"
-                >
-                  Completed
-                </Text>
-                <Text className="text-lg font-bold text-green-600 dark:text-green-400 perf-stat-value">
-                  {dynamicMetrics?.completedTrips || 0}
-                </Text>
-              </div>
-              <div className="perf-summary-item">
-                <Text
-                  type="secondary"
-                  className="text-[10px] uppercase font-bold text-red-500 dark:text-red-400 block mb-1"
-                >
-                  Cancelled
-                </Text>
-                <Text className="text-lg font-bold text-red-500 dark:text-red-400 perf-stat-value">
-                  {dynamicMetrics?.cancelledTrips || 0}
-                </Text>
-              </div>
-            </div>
-
-            <div className="content-card p-4 bg-gray-50 dark:bg-slate-800 flex items-center gap-2 shadow-none border-dashed dark:border-slate-700 mt-auto">
-              <div className="w-10 h-10 rounded-full bg-white dark:bg-slate-900 flex items-center justify-center shadow-sm">
-                <ClockCircleOutlined className="text-gray-400 dark:text-slate-500" />
-              </div>
-              <div>
-                <Text
-                  type="secondary"
-                  className="text-[10px] font-bold block uppercase tracking-tight"
-                >
-                  Last Active
-                </Text>
-                <Text className="text-sm font-medium text-gray-600 dark:text-slate-300">
-                  {driver?.performance?.last_active
-                    ? dayjs(driver?.performance?.last_active)?.format("MMM D, YYYY • hh:mm A")
-                    : "N/A"}
-                </Text>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-
-  const payments = (
-    <div className="space-y-6">
-      <div className="content-card p-6">
-        <Title level={4} className="mb-6 flex items-center gap-2 text-gray-800 dark:text-slate-100">
-          <WalletOutlined className="text-emerald-500" /> Payment Summary
-        </Title>
-
-        <div className="grid grid-cols-1 gap-4">
-          <div className="stat-box bg-emerald-50/30 dark:bg-emerald-900/20 border-emerald-100 dark:border-emerald-800/30">
-            <Text
-              type="secondary"
-              className="info-label text-[10px] text-emerald-600 dark:text-emerald-400"
-            >
-              Total Earnings
-            </Text>
-            <div className="text-3xl font-extrabold text-emerald-700 dark:text-emerald-300 mt-1">
-              ₹{driver?.payments?.total_earnings?.toLocaleString() || 0}
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center gap-5">
+            <Progress
+              type="circle"
+              percent={dynamicMetrics?.completionRate || 0}
+              size={96}
+              strokeWidth={9}
+              strokeColor="#3f53ad"
+              format={(p) => <span className="text-[20px] font-bold text-gray-900 dark:text-gray-50">{p}%</span>}
+            />
+            <div className="min-w-0">
+              <p className="m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50">Completion rate</p>
+              <p className="m-0 mt-0.5 text-[12px] text-gray-500 dark:text-gray-400">
+                {dynamicMetrics?.completedTrips || 0} completed · {dynamicMetrics?.cancelledTrips || 0} cancelled ·{" "}
+                {dynamicMetrics?.totalTrips || 0} total
+              </p>
+              <p className="m-0 mt-2 text-[12px] text-gray-500 dark:text-gray-400">
+                Last active{" "}
+                <b className="text-gray-700 dark:text-gray-200">
+                  {formatDate(driver?.performance?.last_active, "DD MMM YYYY, h:mm A") || "—"}
+                </b>
+              </p>
             </div>
           </div>
-
-          <div className="stat-box bg-blue-50/30 dark:bg-blue-900/20 border-blue-100 dark:border-blue-800/30 flex justify-between items-center">
-            <div>
-              <Text
-                type="secondary"
-                className="info-label text-[10px] text-blue-600 dark:text-blue-400"
-              >
-                Available Ride Wallet Balance (10x Value)
-              </Text>
-              <div className="text-xl font-bold text-blue-800 dark:text-blue-300 mt-1">
-                ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-              </div>
-              <Text type="secondary" className="text-[11px]">
-                Never expires • Separate from earnings &amp; cash wallet
-              </Text>
-            </div>
-            <WalletOutlined className="text-blue-200 dark:text-blue-800 text-3xl" />
+          <div className="grid grid-cols-2 gap-3">
+            <MiniStat label="Earnings" value={inr(dynamicMetrics?.totalEarnings)} tone="green" />
+            <MiniStat label="Online time" value={`${((dynamicMetrics?.onlineMinutes || 0) / 60).toFixed(1)} h`} tone="sky" />
+            <MiniStat
+              label="Rating"
+              value={
+                <span className="inline-flex items-center gap-1">
+                  <Star size={14} className="fill-amber-400 text-amber-400" />
+                  {Number(dynamicMetrics?.rating || driver?.rating || 0).toFixed(1)}
+                </span>
+              }
+            />
+            <MiniStat label="Acceptance rate" value={`${dynamicMetrics?.acceptanceRate || 0}%`} tone="brand" />
           </div>
         </div>
-      </div>
-    </div>
+      )}
+    </SectionCard>
   );
 
   const handleDriverRideWalletAdjust = async () => {
@@ -1269,29 +996,20 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
   };
 
   const rechargePlanInfo = (
-    <div className="space-y-6">
-      <div className="content-card p-6">
-        <div className="flex justify-between items-center mb-6">
-          <Title
-            level={4}
-            className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
-          >
-            <WalletOutlined className="text-indigo-500" /> Ride Wallet (10x Value)
-          </Title>
-          <div className="flex items-center gap-2">
+    <div className="space-y-4">
+      <SectionCard
+        title="Ride wallet"
+        description="10x value · never expires · deducted after each completed ride"
+        action={
+          <>
             {rideWalletSummary.available_balance > 0 ? (
-              <Tag color="#4ade80" className="status-badge border-none text-green-900">
-                Ride Eligible
-              </Tag>
+              <Badge tone="green" dot>Ride eligible</Badge>
             ) : (
-              <Tag color="#f87171" className="status-badge border-none text-white">
-                Recharge Required
-              </Tag>
+              <Badge tone="red" dot>Recharge required</Badge>
             )}
             {canAdjustRideWallet && (
               <Button
                 size="small"
-                type="primary"
                 onClick={() => {
                   setRwAdjustType("CREDIT");
                   setRwAdjustAmount("100");
@@ -1302,394 +1020,201 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
                 Adjust
               </Button>
             )}
-          </div>
-        </div>
-
+          </>
+        }
+      >
         {rideWalletLoading ? (
           <div className="flex justify-center py-8">
             <Spin />
           </div>
         ) : (
-          <div className="space-y-5">
-            <div className="grid grid-cols-3 gap-3">
-              <div className="stat-box">
-                <Text type="secondary" className="info-label text-[10px]">
-                  Available
-                </Text>
-                <div className="font-bold text-base text-emerald-600 dark:text-emerald-400 mt-1">
-                  ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-              <div className="stat-box">
-                <Text type="secondary" className="info-label text-[10px]">
-                  Credited (10x)
-                </Text>
-                <div className="font-bold text-base text-gray-800 dark:text-slate-100 mt-1">
-                  ₹{rideWalletSummary.total_credited.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-              <div className="stat-box">
-                <Text type="secondary" className="info-label text-[10px]">
-                  Ride Deducted
-                </Text>
-                <div className="font-bold text-base text-rose-600 dark:text-rose-400 mt-1">
-                  ₹{rideWalletSummary.total_deducted.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-            </div>
-
+          <div className="space-y-4">
             <div>
-              <Text strong className="block text-xs uppercase text-gray-500 mb-2">
-                Recent Ledger Activity ({rideWalletTxns.length})
-              </Text>
-              {rideWalletTxns.length === 0 ? (
-                <div className="text-xs text-gray-400 py-4 text-center border border-dashed rounded-xl">
-                  No ride wallet transactions yet.
-                </div>
-              ) : (
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {rideWalletTxns.slice(0, 10).map((tx) => {
-                    const isDebit =
-                      tx.transaction_type === "DEBIT" ||
-                      (tx.transaction_type === "ADJUSTMENT" &&
-                        Number(tx.balance_after) < Number(tx.balance_before));
-                    return (
-                      <div
-                        key={tx.id}
-                        className="p-2.5 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-100 dark:border-slate-700 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-gray-800 dark:text-slate-100 truncate">
-                            {tx.description}
-                          </div>
-                          <div className="text-[11px] text-gray-400">
-                            {tx.source} • {dayjs(tx.created_at).format("DD MMM, hh:mm A")}
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className={`font-bold ${isDebit ? "text-rose-600" : "text-emerald-600"}`}>
-                            {isDebit ? "-" : "+"}₹{Number(tx.amount).toLocaleString("en-IN")}
-                          </div>
-                          <div className="text-[10px] text-gray-400">
-                            Bal: ₹{Number(tx.balance_after).toLocaleString("en-IN")}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">Available balance</p>
+              <p className="m-0 text-[28px] leading-9 font-bold tabular-nums text-gray-900 dark:text-gray-50">
+                {inr(rideWalletSummary.available_balance, 2)}
+              </p>
+              <p className="m-0 text-[12px] text-gray-400">
+                Last recharge {formatDate(rideWalletSummary.last_recharge_at, "DD MMM YYYY, h:mm A") || "—"}
+              </p>
             </div>
-
-            {rideWalletPayments.length > 0 && (
-              <div>
-                <Text strong className="block text-xs uppercase text-gray-500 mb-2">
-                  Actual Recharge Payments ({rideWalletPayments.length})
-                </Text>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {rideWalletPayments.slice(0, 5).map((p) => (
-                    <div
-                      key={p.id}
-                      className="p-2 rounded-lg bg-gray-50 dark:bg-slate-800/50 flex justify-between text-xs"
-                    >
-                      <span>
-                        Paid ₹{Number(p.actual_payment_amount)} → ₹{Number(p.ride_value)}
-                      </span>
-                      <Tag color={p.payment_status === "PAID" ? "green" : "default"} className="m-0">
-                        {p.payment_status}
-                      </Tag>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <div className="grid grid-cols-2 gap-3">
+              <MiniStat label="Total credited (10x)" value={inr(rideWalletSummary.total_credited, 2)} />
+              <MiniStat label="Deducted for rides" value={inr(rideWalletSummary.total_deducted, 2)} tone="red" />
+            </div>
           </div>
         )}
-      </div>
+      </SectionCard>
+
+      <SectionCard title="Earnings">
+        <div className="grid grid-cols-3 gap-3">
+          <MiniStat label="Total earnings" value={inr(driver?.payments?.total_earnings)} tone="green" />
+          <MiniStat label="Pending payout" value={inr(driver?.payments?.pending_payout)} />
+          <MiniStat label="Commission paid" value={inr(driver?.payments?.commission_paid)} />
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Recent ledger activity" description={`${rideWalletTxns.length} transactions`} bodyClassName="">
+        {rideWalletTxns.length === 0 ? (
+          <p className="m-0 px-4 py-6 text-center text-[13px] text-gray-400">No ride wallet transactions yet.</p>
+        ) : (
+          <ul className="m-0 p-0 list-none divide-y divide-gray-100 dark:divide-gray-800 max-h-80 overflow-y-auto">
+            {rideWalletTxns.slice(0, 10).map((tx) => {
+              const isDebit =
+                tx.transaction_type === "DEBIT" ||
+                (tx.transaction_type === "ADJUSTMENT" && Number(tx.balance_after) < Number(tx.balance_before));
+              return (
+                <li key={tx.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isDebit ? "bg-rose-50 text-rose-600 dark:bg-rose-500/15 dark:text-rose-400" : "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"}`}
+                    >
+                      {isDebit ? <ArrowUpRight size={14} /> : <ArrowDownLeft size={14} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-[13px] font-medium text-gray-900 dark:text-gray-100 truncate">{tx.description}</p>
+                      <p className="m-0 text-[11px] text-gray-400">
+                        {tx.source} · {dayjs(tx.created_at).format("DD MMM, h:mm A")}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className={`m-0 text-[13px] font-semibold tabular-nums ${isDebit ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                      {isDebit ? "−" : "+"}
+                      {inr(tx.amount)}
+                    </p>
+                    <p className="m-0 text-[11px] text-gray-400 tabular-nums">Bal {inr(tx.balance_after)}</p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </SectionCard>
+
+      {rideWalletPayments.length > 0 && (
+        <SectionCard title="Recharge payments" description={`${rideWalletPayments.length} payments`} bodyClassName="">
+          <ul className="m-0 p-0 list-none divide-y divide-gray-100 dark:divide-gray-800">
+            {rideWalletPayments.slice(0, 5).map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
+                <span className="text-gray-700 dark:text-gray-200 tabular-nums">
+                  Paid {inr(p.actual_payment_amount)} → {inr(p.ride_value)} ride value
+                </span>
+                <Badge tone={p.payment_status === "PAID" ? "green" : "gray"}>{formatStatusLabel(p.payment_status)}</Badge>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+      )}
+
+      <p className="m-0 px-1 text-[12px] text-gray-400 flex gap-1.5">
+        <Info size={14} className="shrink-0 mt-px" />
+        Subscription tiers are retired. Every verified driver can take any ride type while their ride wallet has a balance.
+      </p>
     </div>
   );
   const activity = (
-    <div className="space-y-6">
-      <div className="content-card p-6">
-        <div className="flex justify-between items-center mb-6">
-          <Title
-            level={4}
-            className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
-          >
-            <LineChartOutlined className="text-blue-500" /> Ride Activity
-          </Title>
-          <div className="flex gap-2">
-            <Select
-              size="small"
-              value={historyStatus}
-              onChange={setHistoryStatus}
-              className="w-32"
-              options={[
-                { label: "All Status", value: "all" },
-                { label: "Completed", value: "Completed" },
-                { label: "Cancelled", value: "Cancelled" },
-              ]}
-            />
-            <Radio.Group
-              value={historyPeriod}
-              onChange={(e) => setHistoryPeriod(e.target.value)}
-              buttonStyle="solid"
-              size="small"
-              className="period-toggle"
-            >
-              <Radio.Button value="Today">Today</Radio.Button>
-              <Radio.Button value="Week">Week</Radio.Button>
-              <Radio.Button value="Month">Month</Radio.Button>
-            </Radio.Group>
-          </div>
+    <SectionCard
+      title="Trips"
+      action={
+        <>
+          <Select
+            size="small"
+            value={historyStatus}
+            onChange={setHistoryStatus}
+            className="w-32"
+            options={[
+              { label: "All statuses", value: "all" },
+              { label: "Completed", value: "Completed" },
+              { label: "Cancelled", value: "Cancelled" },
+            ]}
+          />
+          <Segmented
+            size="small"
+            options={periodOptions}
+            value={historyPeriod}
+            onChange={(v) => setHistoryPeriod(v as Period)}
+          />
+        </>
+      }
+    >
+      {isHistoryLoading ? (
+        <div className="flex justify-center py-12">
+          <Spin />
         </div>
-
-        {isHistoryLoading ? (
-          <div className="flex justify-center items-center py-12">
-            <Spin size="large" />
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-3">
+            <MiniStat label="Trips" value={historyMetrics?.totalTrips || 0} />
+            <MiniStat label="Earnings" value={inr(historyMetrics?.totalEarnings)} tone="green" />
+            <MiniStat label="Success rate" value={`${historyMetrics?.completionRate || 0}%`} tone="brand" />
           </div>
-        ) : (
-          <div className="space-y-6">
-            {/* Activity Summary Header */}
-            <div className="grid grid-cols-3 gap-2 mb-2">
-              <div className="bg-gray-50 dark:bg-slate-800/50 p-3 rounded-xl border border-gray-100 dark:border-slate-700">
-                <Text type="secondary" className="text-[10px] uppercase font-bold block">
-                  Total Trips
-                </Text>
-                <Text className="text-lg font-bold text-gray-800 dark:text-slate-100">
-                  {historyMetrics?.totalTrips || 0}
-                </Text>
-              </div>
-              <div className="bg-emerald-50/50 dark:bg-emerald-900/20 p-3 rounded-xl border border-emerald-100 dark:border-emerald-800/30">
-                <Text
-                  type="secondary"
-                  className="text-[10px] uppercase font-bold block text-emerald-600 dark:text-emerald-400"
-                >
-                  Earnings
-                </Text>
-                <Text className="text-lg font-bold text-emerald-700 dark:text-emerald-300">
-                  ₹{(historyMetrics?.totalEarnings || 0).toLocaleString()}
-                </Text>
-              </div>
-              <div className="bg-blue-50/50 dark:bg-blue-900/20 p-3 rounded-xl border border-blue-100 dark:border-blue-800/30">
-                <Text
-                  type="secondary"
-                  className="text-[10px] uppercase font-bold block text-blue-600 dark:text-blue-400"
-                >
-                  Success Rate
-                </Text>
-                <Text className="text-lg font-bold text-blue-700 dark:text-blue-300">
-                  {historyMetrics?.completionRate || 0}%
-                </Text>
-              </div>
-            </div>
 
-            <div className="space-y-4">
-              {rideHistory.length > 0 ? (
-                rideHistory.map((trip: any) => (
-                  <div
-                    key={trip.id}
-                    className="trip-card bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 rounded-2xl p-4 shadow-sm hover:shadow-md transition-shadow"
-                  >
-                    <div className="flex justify-between items-start mb-3">
-                      <div>
-                        <Text type="secondary" className="text-[10px] font-mono block">
-                          #{trip.trip_code || trip.id?.toString().slice(-6).toUpperCase()} •{" "}
-                          {trip.date}
-                        </Text>
-                        <Text strong className="text-gray-800 dark:text-slate-200">
-                          {trip.time}
-                        </Text>
+          {rideHistory.length === 0 ? (
+            <EmptyState icon={<History size={20} />} title="No trips in this period" description="Try a longer period or another status." />
+          ) : (
+            <ul className="m-0 p-0 list-none space-y-2">
+              {rideHistory.map((trip: any) => {
+                const cancelled = trip.status === "Cancelled";
+                return (
+                  <li key={trip.id} className="rounded-lg border border-gray-100 dark:border-gray-800 p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-[12px] font-mono text-gray-500 dark:text-gray-400">
+                          #{trip.trip_code || trip.id?.toString().slice(-6).toUpperCase()}
+                        </span>
+                        <span className="text-[12px] text-gray-400">
+                          {trip.date} · {trip.time}
+                        </span>
                       </div>
-                      <Tag
-                        color={trip.status === "Completed" ? "success" : "error"}
-                        className="m-0 px-3 rounded-full font-bold text-[10px]"
-                      >
-                        {trip.status.toUpperCase()}
-                      </Tag>
-                    </div>
-
-                    <div className="relative pl-6 py-1 space-y-3">
-                      <div className="absolute left-1.5 top-2.5 bottom-2.5 w-[1.5px] bg-gray-100 dark:bg-slate-700 dashed-line"></div>
-
-                      <div className="relative">
-                        <div className="absolute -left-[22px] top-1.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-800 shadow-sm"></div>
-                        <Text className="text-sm text-gray-700 dark:text-slate-300 line-clamp-1">
-                          {trip.pickup}
-                        </Text>
-                      </div>
-
-                      <div className="relative">
-                        <div className="absolute -left-[22px] top-1.5 w-3 h-3 rounded-full bg-red-500 border-2 border-white dark:border-slate-800 shadow-sm"></div>
-                        <Text className="text-sm text-gray-700 dark:text-slate-300 line-clamp-1">
-                          {trip.drop}
-                        </Text>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge tone={cancelled ? "red" : "green"}>{trip.status}</Badge>
+                        <span
+                          className={`text-[14px] font-semibold tabular-nums ${cancelled ? "text-gray-400 line-through" : "text-gray-900 dark:text-gray-50"}`}
+                        >
+                          {inr(trip.amount)}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="flex justify-between items-center mt-4 pt-3 border-t border-gray-50 dark:border-slate-700">
-                      <div className="flex items-center gap-4">
-                        <div className="flex items-center gap-1">
-                          <RocketOutlined className="text-gray-400 dark:text-slate-500 text-xs" />
-                          <Text type="secondary" className="text-xs">
-                            {trip.distance}
-                          </Text>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <UserOutlined className="text-gray-400 dark:text-slate-500 text-xs" />
-                          <Text type="secondary" className="text-xs">
-                            {trip.customer?.name}
-                          </Text>
-                        </div>
-                      </div>
-                      <Text
-                        className={`text-lg font-black ${trip.status === "Cancelled" ? "text-gray-400 dark:text-slate-500 line-through" : "text-emerald-600 dark:text-emerald-400"}`}
-                      >
-                        ₹{trip.amount?.toLocaleString()}
-                      </Text>
+                    <div className="mt-2 grid grid-cols-[12px_1fr] gap-x-2 gap-y-1 items-center text-[13px] text-gray-700 dark:text-gray-300">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 justify-self-center" />
+                      <span className="truncate">{trip.pickup}</span>
+                      <span className="w-2 h-2 rounded-sm bg-rose-500 justify-self-center" />
+                      <span className="truncate">{trip.drop}</span>
                     </div>
 
-                    {trip.customer?.rating && (
-                      <div className="mt-2 flex items-center gap-2">
-                        <Rate
-                          disabled
-                          allowHalf
-                          value={trip.customer.rating}
-                          style={{ fontSize: 10 }}
-                        />
-                        {trip.customer.feedback && (
-                          <Text
-                            type="secondary"
-                            className="text-[10px] italic overflow-hidden text-ellipsis whitespace-nowrap max-w-[200px]"
-                          >
-                            "{trip.customer.feedback}"
-                          </Text>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))
-              ) : (
-                <div className="flex flex-col items-center justify-center py-12 text-center">
-                  <div className="w-16 h-16 rounded-full bg-gray-50 dark:bg-slate-800 flex items-center justify-center mb-4">
-                    <HistoryOutlined style={{ fontSize: 32, color: "#cbd5e1" }} />
-                  </div>
-                  <Text type="secondary" className="font-medium">
-                    No ride activity found for this period.
-                  </Text>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-gray-500 dark:text-gray-400">
+                      {trip.distance && <span>{trip.distance}</span>}
+                      {trip.customer?.name && <span>{trip.customer.name}</span>}
+                      {trip.customer?.rating && (
+                        <span className="inline-flex items-center gap-1">
+                          <Star size={12} className="fill-amber-400 text-amber-400" />
+                          {Number(trip.customer.rating).toFixed(1)}
+                        </span>
+                      )}
+                      {trip.customer?.feedback && (
+                        <span className="italic truncate max-w-[260px]">“{trip.customer.feedback}”</span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </SectionCard>
   );
-  // ── Subscription Eligibility Tab ──────────────────────────────────────
 
-  const subscriptionEligibilityContent = (
-    <div className="space-y-6">
-      <div className="content-card p-6">
-        <div className="flex justify-between items-center mb-4">
-          <Title
-            level={4}
-            className="m-0 flex items-center gap-2 text-gray-800 dark:text-slate-100"
-          >
-            <SafetyCertificateOutlined className="text-emerald-500" /> Ride Eligibility Policy
-          </Title>
-          <Tag color="#10b981" className="status-badge border-none text-white">
-            Ride Wallet Active
-          </Tag>
-        </div>
-
-        <Text type="secondary" className="block mb-4 text-sm">
-          Subscription tier restrictions (Basic / Elite / Premium) have been permanently removed.
-          All verified drivers are eligible for every ride type anytime, subject to having a
-          sufficient non-expiring Ride Wallet balance.
-        </Text>
-
-        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 flex items-center justify-between">
-          <div>
-            <Text strong className="block text-emerald-900 dark:text-emerald-200">
-              Current Available Ride Value
-            </Text>
-            <Text type="secondary" className="text-xs">
-              Deducted only after a ride is successfully completed
-            </Text>
-          </div>
-          <div className="text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
-            ₹{rideWalletSummary.available_balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+  const pendingDocCount = docList.filter((d: any) => d.license_status !== "verified").length;
 
   const segments = [
-    {
-      label: (
-        <Tooltip title="Basic Information">
-          <UserOutlined />
-        </Tooltip>
-      ),
-      key: "1",
-      content: basicInfo,
-    },
-
-    {
-      label: (
-        <Tooltip title="Documents">
-          <FileTextOutlined />
-        </Tooltip>
-      ),
-      key: "3",
-      content: documents,
-    },
-    {
-      label: (
-        <Tooltip title="Performance">
-          <BarChartOutlined />
-        </Tooltip>
-      ),
-      key: "4",
-      content: performance,
-    },
-    {
-      label: (
-        <Tooltip title="Payments">
-          <WalletOutlined />
-        </Tooltip>
-      ),
-      key: "5",
-      content: payments,
-    },
-    {
-      label: (
-        <Tooltip title="Ride Wallet">
-          <SyncOutlined />
-        </Tooltip>
-      ),
-      key: "6",
-      content: rechargePlanInfo,
-    },
-    {
-      label: (
-        <Tooltip title="Activity Log">
-          <LineChartOutlined />
-        </Tooltip>
-      ),
-      key: "7",
-      content: activity,
-    },
-    {
-      label: (
-        <Tooltip title="Ride Eligibility">
-          <SafetyCertificateOutlined />
-        </Tooltip>
-      ),
-      key: "8",
-      content: subscriptionEligibilityContent,
-    },
+    { key: "1", label: "Overview", icon: <UserRound size={15} />, content: basicInfo },
+    { key: "3", label: "Documents", icon: <FileText size={15} />, content: documents, count: pendingDocCount },
+    { key: "4", label: "Performance", icon: <BarChart3 size={15} />, content: performance },
+    { key: "7", label: "Trips", icon: <Route size={15} />, content: activity },
+    { key: "6", label: "Wallet", icon: <Wallet size={15} />, content: rechargePlanInfo },
   ];
 
   const getStatusMenuItems = (): MenuProps["items"] => {
@@ -1751,368 +1276,252 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
         ];
     }
   };
+  const restricted = driver?.status === "blocked" || driver?.status === "suspended";
+  const totalTrips = driver?.total_trips ?? driver?.performance?.total_trips ?? 0;
+  const pic = getMediaUrl(driver?.profilePicUrl || driver?.profile_pic_url);
+
   return (
     <>
       <Drawer
         title={null}
         placement="right"
-        width={720}
+        width={760}
         onClose={onClose}
         open={open}
         closable={false}
         destroyOnClose={true}
         className="driver-details-drawer"
-        styles={{
-          body: {
-            padding: 0,
-            display: "flex",
-            flexDirection: "column",
-            overflow: "hidden",
-          },
-        }}
+        styles={{ body: { padding: 0, display: "flex", flexDirection: "column", overflow: "hidden" } }}
       >
-        <div className="flex-shrink-0">
-          <div className="driver-details-header">
-            <div className="flex items-center justify-between relative z-10">
-              <div className="flex items-center gap-6">
-                <div className="driver-avatar-wrapper overflow-hidden rounded-full border-4 border-white/20 shadow-xl group cursor-pointer">
+        {/* Header */}
+        <div className="shrink-0 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800">
+          <div className="flex items-start justify-between gap-4 px-6 pt-5">
+            <div className="flex items-center gap-4 min-w-0">
+              <div className="relative shrink-0">
+                {pic ? (
                   <Image
-                    width={100}
-                    height={100}
-                    src={getMediaUrl(driver?.profilePicUrl || driver?.profile_pic_url)}
-                    className="object-cover rounded-full"
-                    rootClassName="rounded-full"
-                    style={{
-                      objectFit: "cover",
-                      borderRadius: "50%",
-                      aspectRatio: "1/1",
-                    }}
-                    preview={{
-                      mask: (
-                        <div className="text-[10px] font-bold rounded-full flex items-center justify-center h-full w-full">
-                          PREVIEW
-                        </div>
-                      ),
-                    }}
-                    fallback="https://ui-avatars.com/api/?name=${encodeURIComponent(driver?.full_name || 'Driver')}&background=6366f1&color=fff"
+                    width={60}
+                    height={60}
+                    src={pic}
+                    rootClassName="rounded-full overflow-hidden"
+                    style={{ objectFit: "cover", borderRadius: "50%" }}
+                    preview={{ mask: <Eye size={16} /> }}
                   />
-                </div>
-                <div className="text-white">
-                  <div className="text-3xl font-extrabold tracking-tight">
-                    {driver?.first_name || driver?.last_name
-                      ? `${driver.first_name || ""} ${driver.last_name || ""}`.trim()
-                      : driver?.full_name || "N/A"}
-                  </div>
-                  <p className="m-0 text-blue-100/80 text-sm font-medium mt-1 flex items-center gap-2">
-                    <SafetyCertificateOutlined className="text-blue-300" />
-                    DRIVER ID: {driver?.driverId || driver?.driver_id || driver?.id || "N/A"}
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    {driver?.availability?.online ? (
-                      <Tag
-                        color="#4ade80"
-                        className="m-0 border-none px-3 font-bold rounded-full text-green-900 shadow-sm"
-                      >
-                        <SyncOutlined spin className="mr-1" /> ONLINE
-                      </Tag>
-                    ) : (
-                      <Tag
-                        color="#94a3b8"
-                        className="m-0 border-none px-3 font-bold rounded-full text-white shadow-sm"
-                      >
-                        OFFLINE
-                      </Tag>
-                    )}
-                    <Tag
-                      color="#6366f1"
-                      className="m-0 border-none px-3 font-bold rounded-full text-white shadow-sm uppercase"
-                    >
-                      {driver?.role || "Normal"}
-                    </Tag>
-                  </div>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <Dropdown
-                  menu={{ items: getStatusMenuItems() }}
-                  trigger={["click"]}
-                  placement="bottomRight"
-                >
-                  <Button
-                    type="primary"
-                    shape="circle"
-                    icon={<SettingOutlined />}
-                    className="bg-white/10 hover:bg-white/20 border-white/20 text-white backdrop-blur-md"
-                  />
-                </Dropdown>
-                <Button
-                  type="primary"
-                  shape="circle"
-                  icon={<CloseOutlined />}
-                  onClick={onClose}
-                  className="bg-white/10 hover:bg-white/20 border-white/20 text-white backdrop-blur-md"
+                ) : (
+                  <Avatar size={60} className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 !text-[22px] font-semibold">
+                    {fullName.charAt(0).toUpperCase()}
+                  </Avatar>
+                )}
+                <span
+                  className={`absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full ring-2 ring-white dark:ring-gray-900 ${online ? "bg-emerald-500" : "bg-gray-300 dark:bg-gray-600"}`}
                 />
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex-1 py-6 overflow-y-auto custom-scrollbar bg-slate-50 dark:bg-[#0f172a]">
-          {(driver?.status === "blocked" || driver?.status === "suspended") && (
-            <div className="mx-6 mb-6">
-              <div
-                className={`p-4 rounded-xl border flex items-start gap-4 ${driver.status === "blocked" ? "bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800/30" : "bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800/30"}`}
-              >
-                <div
-                  className={`text-2xl mt-1 ${driver.status === "blocked" ? "text-red-500" : "text-orange-500"}`}
-                >
-                  {driver.status === "blocked" ? <StopOutlined /> : <ClockCircleOutlined />}
-                </div>
-                <div>
-                  <h3
-                    className={`font-bold m-0 text-lg ${driver.status === "blocked" ? "text-red-700 dark:text-red-400" : "text-orange-700 dark:text-orange-400"}`}
-                  >
-                    Account {driver.status === "blocked" ? "Blocked" : "Suspended"}
-                  </h3>
-                  <p
-                    className={`mt-1 mb-0 text-sm ${driver.status === "blocked" ? "text-red-600 dark:text-red-300" : "text-orange-600 dark:text-orange-300"}`}
-                  >
-                    <strong>Reason: </strong>{" "}
-                    {(driver as any).status_reason || "No specific reason provided."}
-                  </p>
-                  {(driver as any).status_updated_at && (
-                    <p
-                      className={`mt-1 mb-0 text-xs ${driver.status === "blocked" ? "text-red-400 dark:text-red-500" : "text-orange-400 dark:text-orange-500"}`}
+              <div className="min-w-0">
+                <h2 className="!m-0 text-[20px] leading-7 font-bold text-gray-900 dark:text-gray-50 truncate">{fullName}</h2>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  {displayId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(displayId);
+                        message.success("Driver ID copied");
+                      }}
+                      className="inline-flex items-center gap-1 p-0 border-0 bg-transparent cursor-pointer text-[12px] font-mono text-gray-500 dark:text-gray-400 hover:text-brand-600 dark:hover:text-brand-300"
+                      title="Copy driver ID"
                     >
-                      Applied on:{" "}
-                      {dayjs((driver as any).status_updated_at).format("MMM D, YYYY • hh:mm A")}
-                    </p>
+                      {displayId}
+                      <Copy size={11} />
+                    </button>
                   )}
+                  <Badge tone={DRIVER_STATUS_TONE[driver?.status?.toLowerCase()] || "gray"} dot>
+                    {formatStatusLabel(driver?.status)}
+                  </Badge>
+                  <Badge tone={online ? "green" : "gray"}>{online ? "Online" : "Offline"}</Badge>
+                  <Badge tone="brand">{capitalize(driver?.role || "normal")}</Badge>
                 </div>
               </div>
             </div>
-          )}
+            <div className="flex items-center gap-2 shrink-0">
+              {canUpdateDriver && (
+                <Dropdown menu={{ items: getStatusMenuItems() }} trigger={["click"]} placement="bottomRight">
+                  <Button>
+                    <span className="inline-flex items-center gap-1.5">
+                      Actions <ChevronDown size={14} />
+                    </span>
+                  </Button>
+                </Dropdown>
+              )}
+              <Button type="text" aria-label="Close" icon={<X size={18} />} onClick={onClose} />
+            </div>
+          </div>
 
-          <div className="custom-navigation mb-8">
-            {segments.map(({ key }) => (
-              <div
-                key={key}
-                className={`nav-item ${activeKey === key ? "active" : ""}`}
-                onClick={() => setActiveKey(key)}
-              >
-                <div className="nav-icon">
-                  {key === "1" && <UserOutlined />}
-                  {key === "3" && <FileTextOutlined />}
-                  {key === "4" && <BarChartOutlined />}
-                  {key === "5" && <WalletOutlined />}
-                  {key === "6" && <SyncOutlined />}
-                  {key === "7" && <LineChartOutlined />}
-                  {key === "8" && <SafetyCertificateOutlined />}
-                </div>
-                <span className="nav-label">
-                  {key === "1" && "BASIC"}
-                  {key === "3" && "DOCS"}
-                  {key === "4" && "STATS"}
-                  {key === "5" && "WALLET"}
-                  {key === "6" && "PLAN"}
-                  {key === "7" && "ACTIVITY"}
-                  {key === "8" && "ACCESS"}
-                </span>
+          {/* Quick facts */}
+          <div className="grid grid-cols-5 gap-px mx-6 mt-4 rounded-lg overflow-hidden border border-gray-100 dark:border-gray-800 bg-gray-100 dark:bg-gray-800">
+            {[
+              {
+                label: "Rating",
+                value: (
+                  <span className="inline-flex items-center gap-1">
+                    <Star size={13} className="fill-amber-400 text-amber-400" />
+                    {Number(driver?.rating || 0) > 0 ? Number(driver?.rating).toFixed(1) : "New"}
+                  </span>
+                ),
+              },
+              { label: "Trips", value: Number(totalTrips).toLocaleString("en-IN") },
+              { label: "Earnings", value: inr(driver?.payments?.total_earnings) },
+              { label: "Ride wallet", value: inr(rideWalletSummary.available_balance) },
+              { label: "Joined", value: formatDate(driver?.created_at, "MMM YYYY") || "—" },
+            ].map((f) => (
+              <div key={f.label} className="bg-white dark:bg-gray-900 px-3 py-2">
+                <p className="m-0 text-[11px] text-gray-500 dark:text-gray-400">{f.label}</p>
+                <p className="m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50 tabular-nums truncate">{f.value}</p>
               </div>
             ))}
           </div>
 
-          <div className="px-6 pb-24">
-            <div key={activeKey} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
-              {segments.find((tab) => tab.key === activeKey)?.content}
+          {/* Tabs */}
+          <nav role="tablist" className="flex gap-1 px-4 mt-3 overflow-x-auto">
+            {segments.map((tab) => {
+              const active = activeKey === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  role="tab"
+                  type="button"
+                  aria-selected={active}
+                  onClick={() => setActiveKey(tab.key)}
+                  className={`relative inline-flex items-center gap-1.5 px-3 h-10 text-[13px] font-medium border-0 bg-transparent cursor-pointer whitespace-nowrap transition-colors ${
+                    active
+                      ? "text-brand-700 dark:text-brand-300"
+                      : "text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                  {!!tab.count && (
+                    <span className="text-[10px] font-semibold px-1.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
+                      {tab.count}
+                    </span>
+                  )}
+                  {active && <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-brand-600 dark:bg-brand-300" />}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto custom-scrollbar bg-[#f6f7f9] dark:bg-[#0b1120] px-6 py-5">
+          {restricted && (
+            <div
+              className={`mb-4 rounded-xl border px-4 py-3 flex gap-3 ${driver.status === "blocked" ? "bg-rose-50 border-rose-200 dark:bg-rose-500/10 dark:border-rose-500/25" : "bg-amber-50 border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/25"}`}
+            >
+              <span className={driver.status === "blocked" ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"}>
+                {driver.status === "blocked" ? <Ban size={18} /> : <PauseCircle size={18} />}
+              </span>
+              <div className="min-w-0">
+                <p className={`m-0 text-[13px] font-semibold ${driver.status === "blocked" ? "text-rose-800 dark:text-rose-300" : "text-amber-800 dark:text-amber-300"}`}>
+                  Account {driver.status === "blocked" ? "blocked" : "suspended"}
+                  {driver.status_updated_at && (
+                    <span className="font-normal opacity-75"> · {dayjs(driver.status_updated_at).format("DD MMM YYYY, h:mm A")}</span>
+                  )}
+                </p>
+                <p className={`m-0 mt-0.5 text-[13px] ${driver.status === "blocked" ? "text-rose-700 dark:text-rose-300/90" : "text-amber-700 dark:text-amber-300/90"}`}>
+                  {driver.status_reason || "No reason was recorded."}
+                </p>
+              </div>
             </div>
+          )}
+
+          <div key={activeKey} className="animate-in fade-in duration-200">
+            {segments.find((tab) => tab.key === activeKey)?.content}
           </div>
         </div>
 
-        {/* Edit Profile Modal - Redesigned to match screenshot */}
+        {/* Edit Profile Modal */}
         <Modal
           open={isEditModalOpen}
           onCancel={() => setIsEditModalOpen(false)}
-          footer={null}
-          width={1200}
+          title={
+            <div>
+              <p className="m-0 text-[16px] font-semibold">Edit driver profile</p>
+              <p className="m-0 text-[12px] font-normal text-gray-500">{fullName}{displayId ? ` · ${displayId}` : ""}</p>
+            </div>
+          }
+          width={680}
           centered
-          closable={false}
-          className="screenshot-style-modal"
-          bodyStyle={{ padding: 0, overflow: "hidden" }}
+          className="vd-modal"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button onClick={() => setIsEditModalOpen(false)}>Cancel</Button>
+              <Button type="primary" onClick={() => form.submit()} loading={loadingAction === "update-profile"}>
+                Save changes
+              </Button>
+            </div>
+          }
         >
-          <div className="flex h-[560px]">
-            {/* Left Sidebar - Purple */}
-            <div className="w-[280px] bg-[#9c6cf2] px-8 py-8 flex flex-col justify-between text-white relative overflow-hidden flex-shrink-0">
-              <div className="relative z-10">
-                <span className="text-[9px] font-bold tracking-[0.2em] opacity-70 uppercase">
-                  Account
-                </span>
-                <h2 className="text-xl font-bold mt-1 mb-2 leading-tight">Edit your profile</h2>
-                <p className="text-[11px] opacity-80 leading-relaxed font-medium">
-                  Keep your details fresh — it helps us deliver a more tailored experience.
-                </p>
-
-                <div className="flex flex-col items-center mt-10">
-                  <div className="relative">
-                    <Avatar
-                      size={100}
-                      src={getMediaUrl(driver?.profilePicUrl || driver?.profile_pic_url)}
-                      className="bg-[#b492f5] border-[3px] border-[#b492f5]/30 text-2xl font-bold shadow-2xl"
-                    >
-                      {driver?.first_name?.charAt(0)}
-                      {driver?.last_name?.charAt(0)}
-                    </Avatar>
-                    <div className="absolute bottom-1 right-1 w-8 h-8 bg-white rounded-full flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform">
-                      <EditOutlined className="text-[#9c6cf2] text-sm" />
-                    </div>
-                  </div>
-                  <div className="mt-4 text-center">
-                    <h3 className="text-base font-bold m-0">
-                      {driver?.first_name} {driver?.last_name}
-                    </h3>
-                    <span className="text-[10px] opacity-70 font-medium capitalize">
-                      {driver?.role || "Normal"} member
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Background decorative circle */}
-              <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-white/10 rounded-full blur-3xl"></div>
-
-              <div className="relative z-10 flex items-center gap-2 text-[9px] opacity-70 font-bold tracking-tight">
-                <SafetyCertificateOutlined className="text-white" />
-                Your information is encrypted & private.
-              </div>
-            </div>
-
-            {/* Right Content Area */}
-            <div className="flex-1 bg-white dark:bg-slate-800 flex flex-col">
-              <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-700 flex justify-between items-center">
-                <div>
-                  <h2 className="text-lg font-bold text-[#1e293b] dark:text-slate-100 m-0">
-                    Personal information
-                  </h2>
-                  <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 font-medium">
-                    Update your details below
-                  </p>
-                </div>
-                <Button
-                  type="text"
-                  icon={<CloseOutlined />}
-                  onClick={() => setIsEditModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg"
+          <Form form={form} layout="vertical" onFinish={handleUpdateProfile} initialValues={driver || {}} requiredMark={false}>
+            <p className="m-0 mb-3 text-[12px] font-semibold text-gray-500 uppercase tracking-wide">Basic details</p>
+            <div className="grid grid-cols-2 gap-x-4">
+              <Form.Item name="first_name" label="First name">
+                <Input placeholder="First name" />
+              </Form.Item>
+              <Form.Item name="last_name" label="Last name">
+                <Input placeholder="Last name" />
+              </Form.Item>
+              <Form.Item name="email" label="Email">
+                <Input placeholder="name@example.com" />
+              </Form.Item>
+              <Form.Item name="phone_number" label="Phone">
+                <Input placeholder="+91 98765 43210" />
+              </Form.Item>
+              <Form.Item name="alternate_contact" label="Alternate phone">
+                <Input placeholder="+91 98765 00000" />
+              </Form.Item>
+              <Form.Item name="date_of_birth" label="Date of birth">
+                <DatePicker className="w-full" format="DD/MM/YYYY" />
+              </Form.Item>
+              <Form.Item name="gender" label="Gender">
+                <Select
+                  placeholder="Select gender"
+                  options={[
+                    { value: "male", label: "Male" },
+                    { value: "female", label: "Female" },
+                    { value: "other", label: "Other" },
+                  ]}
                 />
-              </div>
-
-              <div className="flex-1 overflow-y-auto px-6 py-4 custom-scrollbar">
-                <Form
-                  form={form}
-                  layout="vertical"
-                  onFinish={handleUpdateProfile}
-                  initialValues={driver || {}}
-                  className="screenshot-form"
-                >
-                  <div className="mb-5">
-                    <span className="text-[9px] font-black text-slate-400 tracking-[0.12em] uppercase block mb-4">
-                      Basic Details
-                    </span>
-                    <div className="grid grid-cols-4 gap-3">
-                      <Form.Item name="first_name" label="First Name" className="col-span-2">
-                        <Input prefix={<UserOutlined />} placeholder="First Name" />
-                      </Form.Item>
-                      <Form.Item name="last_name" label="Last Name" className="col-span-2">
-                        <Input prefix={<UserOutlined />} placeholder="Last Name" />
-                      </Form.Item>
-                      <Form.Item name="email" label="Email Address" className="col-span-2">
-                        <Input prefix={<MailOutlined />} placeholder="you@example.com" />
-                      </Form.Item>
-                      <Form.Item name="phone_number" label="Phone Number" className="col-span-1">
-                        <Input prefix={<PhoneOutlined />} placeholder="+91 98765 43210" />
-                      </Form.Item>
-                      <Form.Item name="alternate_contact" label="Alt Phone" className="col-span-1">
-                        <Input prefix={<PhoneOutlined />} placeholder="+91 98765 00000" />
-                      </Form.Item>
-                      <Form.Item name="date_of_birth" label="Date of Birth" className="col-span-1">
-                        <DatePicker className="w-full" placeholder="dd/mm/yyyy" />
-                      </Form.Item>
-                      <Form.Item name="gender" label="Gender" className="col-span-1">
-                        <Select placeholder="Select gender">
-                          <Select.Option value="male">Male</Select.Option>
-                          <Select.Option value="female">Female</Select.Option>
-                          <Select.Option value="other">Other</Select.Option>
-                        </Select>
-                      </Form.Item>
-                      <Form.Item name="role" label="Membership" className="col-span-2">
-                        <Select placeholder="Select role">
-                          <Select.Option value="normal">Normal</Select.Option>
-                          <Select.Option value="premium">Premium</Select.Option>
-                          <Select.Option value="elite">Elite</Select.Option>
-                        </Select>
-                      </Form.Item>
-                    </div>
-                  </div>
-
-                  <div className="mb-2">
-                    <span className="text-[9px] font-black text-slate-400 tracking-[0.12em] uppercase block mb-4">
-                      Address
-                    </span>
-                    <div className="grid grid-cols-4 gap-3">
-                      <Form.Item name={["address", "street"]} label="Street" className="col-span-4">
-                        <Input prefix={<EnvironmentOutlined />} placeholder="221B Baker Street" />
-                      </Form.Item>
-                      <Form.Item name={["address", "city"]} label="City" className="col-span-1">
-                        <Input prefix={<EnvironmentOutlined />} placeholder="Mumbai" />
-                      </Form.Item>
-                      <Form.Item name={["address", "state"]} label="State" className="col-span-1">
-                        <Input prefix={<EnvironmentOutlined />} placeholder="Maharashtra" />
-                      </Form.Item>
-                      <Form.Item
-                        name={["address", "pincode"]}
-                        label="PIN Code"
-                        className="col-span-1"
-                      >
-                        <Input
-                          prefix={<span className="text-slate-400 font-bold ml-1 mr-1">#</span>}
-                          placeholder="400001"
-                        />
-                      </Form.Item>
-                      <Form.Item
-                        name={["address", "country"]}
-                        label="Country"
-                        className="col-span-1"
-                      >
-                        <Input prefix={<EnvironmentOutlined />} placeholder="India" />
-                      </Form.Item>
-                    </div>
-                  </div>
-                </Form>
-              </div>
-
-              <div className="px-6 py-3 border-t border-gray-100 dark:border-slate-700 flex justify-between items-center bg-gray-50/30 dark:bg-slate-800/50">
-                <span className="text-[11px] text-slate-400 dark:text-slate-500 font-medium">
-                  Changes will be saved to your account.
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    onClick={() => setIsEditModalOpen(false)}
-                    className="rounded-lg h-9 px-6 font-semibold text-xs border-gray-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100 dark:bg-slate-800"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="primary"
-                    onClick={() => form.submit()}
-                    loading={loadingAction === "update-profile"}
-                    className="bg-[#9c6cf2] hover:bg-[#8a5bd9] border-none rounded-lg h-9 px-6 font-semibold text-xs flex items-center gap-1.5"
-                  >
-                    <DownloadOutlined />
-                    Save changes
-                  </Button>
-                </div>
-              </div>
+              </Form.Item>
+              <Form.Item name="role" label="Membership">
+                <Select
+                  placeholder="Select membership"
+                  options={[
+                    { value: "normal", label: "Normal" },
+                    { value: "premium", label: "Premium" },
+                    { value: "elite", label: "Elite" },
+                  ]}
+                />
+              </Form.Item>
             </div>
-          </div>
+
+            <p className="m-0 mb-3 mt-1 text-[12px] font-semibold text-gray-500 uppercase tracking-wide">Address</p>
+            <div className="grid grid-cols-2 gap-x-4">
+              <Form.Item name={["address", "street"]} label="Street" className="col-span-2">
+                <Input placeholder="Street address" />
+              </Form.Item>
+              <Form.Item name={["address", "city"]} label="City">
+                <Input placeholder="City" />
+              </Form.Item>
+              <Form.Item name={["address", "state"]} label="State">
+                <Input placeholder="State" />
+              </Form.Item>
+              <Form.Item name={["address", "pincode"]} label="PIN code">
+                <Input placeholder="600001" />
+              </Form.Item>
+              <Form.Item name={["address", "country"]} label="Country">
+                <Input placeholder="India" />
+              </Form.Item>
+            </div>
+          </Form>
         </Modal>
 
         {/* Document Preview Modal */}
@@ -2123,9 +1532,9 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
           onCancel={() => setIsPreviewModalOpen(false)}
           width={800}
           centered
-          className="premium-modal"
+          className="vd-modal"
         >
-          <div className="flex justify-center bg-gray-50 p-6 rounded-2xl overflow-hidden min-h-[400px]">
+          <div className="flex justify-center bg-gray-50 dark:bg-gray-950 p-4 rounded-xl overflow-hidden min-h-[400px]">
             {previewDoc?.url?.endsWith(".pdf") ? (
               <iframe
                 src={previewDoc.url}
@@ -2159,7 +1568,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
             className: "rounded-xl",
           }}
           cancelButtonProps={{ size: "large", className: "rounded-xl" }}
-          className="premium-modal"
+          className="vd-modal"
         >
           <div className="mb-6">
             <Text type="secondary" className="text-sm">
@@ -2221,7 +1630,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
           }}
           footer={null}
           width={500}
-          className="premium-modal"
+          className="vd-modal"
         >
           <div className="py-4">
             {loadingAction?.startsWith("history-") ? (
@@ -2234,7 +1643,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
                 {documentHistory.map((item, index) => (
                   <div
                     key={item.id || index}
-                    className="p-4 rounded-xl bg-gray-50 border border-gray-100 flex gap-4"
+                    className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 flex gap-4"
                   >
                     <div className="flex flex-col items-center">
                       <div
@@ -2266,7 +1675,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
                         </Text>
                       </div>
                       {item.reason && (
-                        <div className="bg-white p-2 rounded-lg border border-gray-100 mt-2">
+                        <div className="bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-100 dark:border-gray-800 mt-2">
                           <Text className="text-xs text-gray-600 italic">"{item.reason}"</Text>
                         </div>
                       )}
@@ -2319,17 +1728,17 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
           style: { borderRadius: "12px" },
         }}
         cancelButtonProps={{ className: "rounded-xl" }}
-        className="premium-modal"
+        className="vd-modal"
       >
         <div className="py-4">
-          <p className="mb-4 text-slate-600 text-sm">
+          <p className="mb-4 text-slate-600 dark:text-slate-300 text-sm">
             You are about to{" "}
             {statusAction === "blocked"
               ? "permanently block"
               : statusAction === "suspended"
                 ? "temporarily suspend"
                 : "reject"}{" "}
-            <span className="font-bold text-slate-800">{driver?.full_name}</span>. The driver will
+            <span className="font-bold text-slate-800 dark:text-slate-100">{driver?.full_name}</span>. The driver will
             be notified immediately.
           </p>
           <div className="flex flex-col gap-2">

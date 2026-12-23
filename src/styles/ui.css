@@ -1,0 +1,128 @@
+/*
+ * vDrive admin — shared UI foundation.
+ * Design tokens + reusable surface/table styles used by the redesigned screens.
+ * New screens should build on these classes and the components in src/components/ui.
+ */
+
+@theme {
+  --color-brand-50: #eef1fb;
+  --color-brand-100: #dde3f6;
+  --color-brand-200: #bcc7ec;
+  --color-brand-300: #8f9fdc;
+  --color-brand-400: #6175c8;
+  --color-brand-500: #3f53ad;
+  --color-brand-600: #2f408f;
+  --color-brand-700: #263474;
+  --color-brand-800: #1d2a5c;
+  --color-brand-900: #151e42;
+}
+
+/* ---------- Surfaces ---------- */
+.vd-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: #f6f7f9;
+}
+html.dark .vd-page {
+  background: #0b1120;
+}
+
+.vd-card {
+  background: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+html.dark .vd-card {
+  background: #111827;
+  border-color: #1f2937;
+  box-shadow: none;
+}
+
+/* ---------- Form controls inside toolbars ---------- */
+.vd-toolbar .ant-select-selector,
+.vd-toolbar .ant-picker {
+  border-radius: 8px !important;
+}
+html.dark .vd-toolbar .ant-select-selector,
+html.dark .vd-toolbar .ant-picker {
+  background: #0b1120 !important;
+  border-color: #1f2937 !important;
+}
+
+/* ---------- Data table ---------- */
+.vd-table,
+.vd-table .ant-spin-nested-loading,
+.vd-table .ant-spin-container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.vd-table .ant-table {
+  flex: 1;
+  background: transparent !important;
+}
+.vd-table .ant-table-thead > tr > th {
+  background: #f9fafb !important;
+  color: #6b7280 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #eef0f3 !important;
+}
+.vd-table .ant-table-thead > tr > th::before {
+  display: none !important;
+}
+.vd-table .ant-table-tbody > tr > td {
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #f1f3f5 !important;
+  background: #ffffff !important;
+  transition: background 0.15s ease;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row {
+  cursor: pointer;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: #f8f9fc !important;
+}
+.vd-table .ant-table-cell-fix-left::after,
+.vd-table .ant-table-cell-fix-right::after {
+  box-shadow: none !important;
+}
+
+html.dark .vd-table .ant-table-thead > tr > th {
+  background: #0f1729 !important;
+  color: #8b95a7 !important;
+  border-bottom-color: #1f2937 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr > td {
+  background: #111827 !important;
+  border-bottom-color: #1a2333 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: #162033 !important;
+}
+.vd-table .ant-table-placeholder > td {
+  border-bottom: none !important;
+}
+
+/* ---------- Sidebar menu ---------- */
+.vd-side-menu .ant-menu-item-selected {
+  font-weight: 600;
+}
+.vd-side-menu .ant-menu-submenu-title,
+.vd-side-menu .ant-menu-item {
+  font-size: 13px;
+}
+.vd-side-menu .ant-menu-item-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}

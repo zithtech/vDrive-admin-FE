@@ -79,14 +79,12 @@ const OnboardingStageStepper: React.FC<OnboardingStageStepperProps> = ({
     <div
       className={`${
         compact
-          ? "bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl px-4 py-2.5"
-          : "content-card p-5 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900"
+          ? "bg-gray-50 dark:bg-gray-800/50 border border-gray-100 dark:border-gray-800 rounded-xl px-4 py-2.5"
+          : "vd-card p-4"
       }`}
     >
       <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-          Verification Pipeline
-        </span>
+        <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-50">Verification progress</span>
         <Tag color={summary.overallColor} className="m-0 text-[10px] font-bold uppercase">
           {summary.overallLabel}
         </Tag>
@@ -99,7 +97,7 @@ const OnboardingStageStepper: React.FC<OnboardingStageStepperProps> = ({
           return (
             <div
               key={stage.key}
-              className={`relative flex items-center gap-2.5 px-3 py-2 rounded-lg border bg-white dark:bg-slate-900/70 ${
+              className={`relative flex items-center gap-2.5 px-3 py-2 rounded-lg border bg-white dark:bg-gray-900 ${
                 stage.state === "verified"
                   ? "border-emerald-200 dark:border-emerald-500/30"
                   : stage.state === "in_progress"

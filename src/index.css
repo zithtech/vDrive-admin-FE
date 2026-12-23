@@ -3,6 +3,7 @@
 
 /* Ant Design styles */
 @import "antd/dist/reset.css";
+@import "./styles/ui.css";
 
 body {
   font-family:

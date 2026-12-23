@@ -4,7 +4,7 @@ import {
   Modal,
   Button,
   Tag,
-  Divider,
+  Avatar,
   message,
   Space,
   Select,
@@ -46,6 +46,8 @@ import { getSignupSourceBadge } from "../../utils/driverSource";
 import { isVideoKycQueueDriver } from "../../utils/kycWaitTime";
 import { getDriverVerificationSummary } from "../../utils/driverOnboarding";
 import OnboardingStageStepper from "./OnboardingStageStepper";
+import { Badge as UiBadge, Field } from "../ui";
+import { DRIVER_STATUS_TONE, formatStatusLabel } from "../../utils/driverStatus";
 
 interface DriverApprovalModalProps {
   driver: Driver | null;
@@ -367,251 +369,129 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
       className="premium-approval-modal"
       styles={{ body: { paddingBottom: 0, padding: 0 } }}
     >
-      <div className="p-6 pb-0 space-y-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-            <CheckCircleOutlined className="text-xl" />
-          </div>
-          <div>
-            <h2 className="text-lg font-black m-0 text-slate-800 dark:text-slate-100">
-              Review Application
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium m-0">
-              Stage-Wise Verification &amp; Onboarding Review
-            </p>
-          </div>
+      <div className="px-6 pt-5 pb-0 space-y-3">
+        <div>
+          <h2 className="!m-0 text-[17px] font-semibold text-gray-900 dark:text-gray-50">Review application</h2>
+          <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">Verify each document, then move the driver to the next stage</p>
         </div>
         <OnboardingStageStepper driver={driver} compact />
       </div>
 
       <div className="flex h-[65vh] min-h-[500px] border-t border-slate-100 dark:border-slate-800 mt-4 mx-6">
-        <div className="w-1/3 border-r border-slate-100 dark:border-slate-800 pr-6 pt-4 flex flex-col h-full overflow-y-auto pb-6">
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 flex items-center gap-4 border border-slate-200 dark:border-slate-700">
-            <img
-              src={
-                getMediaUrl(driver.profile_pic_url) ||
-                "https://ui-avatars.com/api/?name=" + driver.full_name
-              }
-              alt={driver.full_name}
-              className="w-14 h-14 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-sm"
-            />
-            <div>
-              <h3 className="font-bold text-slate-800 dark:text-slate-100 m-0 leading-tight">
-                {driver.full_name}
-              </h3>
-              <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 m-0 mt-0.5 flex items-center gap-1 group">
+        <div className="w-1/3 border-r border-gray-100 dark:border-gray-800 pr-5 pt-4 flex flex-col h-full overflow-y-auto pb-6 custom-scrollbar">
+          <div className="flex items-center gap-3">
+            <Avatar
+              size={52}
+              src={getMediaUrl(driver.profile_pic_url) || undefined}
+              className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 font-semibold shrink-0"
+            >
+              {driver.full_name?.charAt(0)?.toUpperCase()}
+            </Avatar>
+            <div className="min-w-0">
+              <h3 className="!m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-50 truncate">{driver.full_name}</h3>
+              <button
+                type="button"
+                className="p-0 border-0 bg-transparent cursor-pointer text-[12px] font-mono text-gray-500 dark:text-gray-400 hover:text-brand-600 inline-flex items-center gap-1"
+                title="Copy phone number"
+                onClick={() => {
+                  navigator.clipboard.writeText(driver.phone_number);
+                  message.success("Phone number copied");
+                }}
+              >
                 {driver.phone_number}
-                <CopyOutlined
-                  className="cursor-pointer text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                  onClick={() => {
-                    navigator.clipboard.writeText(driver.phone_number);
-                    message.success("Phone number copied!");
-                  }}
-                />
-              </p>
-              <div className="flex gap-2 mt-1.5">
-                <Tag color="blue" className="m-0 text-[10px] uppercase font-bold border-0">
-                  New Driver
-                </Tag>
+                <CopyOutlined className="text-[10px]" />
+              </button>
+              <div className="flex flex-wrap gap-1.5 mt-1">
                 {(() => {
                   const sourceBadge = getSignupSourceBadge(driver.signup_source);
-                  if (!sourceBadge) return null;
-                  return (
-                    <Tag color={sourceBadge.tagColor} className="m-0 text-[10px] uppercase font-bold border-0">
-                      {sourceBadge.label}
-                    </Tag>
-                  );
+                  return sourceBadge ? (
+                    <UiBadge tone={sourceBadge.source === "offline" ? "amber" : sourceBadge.source === "web" ? "brand" : "sky"}>
+                      {sourceBadge.label.replace(/^[^\p{L}]+/u, "")}
+                    </UiBadge>
+                  ) : null;
                 })()}
                 {(driver.onboarding_status === "VIDEO_KYC_WAITING" || driver.onboarding_status === "VIDEO_KYC_IN_PROGRESS") && (
-                  <Tag color="cyan" className="m-0 text-[10px] uppercase font-bold border-0 animate-pulse">
-                    📹 Video KYC Req
-                  </Tag>
+                  <UiBadge tone="sky" dot className="animate-pulse">
+                    Video KYC requested
+                  </UiBadge>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Video KYC Verification Button - only visible once driver has requested or scheduled Video KYC */}
+          {/* Primary actions for this stage */}
           {isVideoKycQueueDriver(driver) && (
-            <div className="mt-3">
-              <Button
-                type="primary"
-                className="w-full bg-blue-600 hover:bg-blue-500 border-0 flex items-center justify-center font-bold text-xs py-2 shadow-sm"
-                icon={<VideoCameraOutlined />}
-                onClick={handleStartVideoKyc}
-                loading={kycLoading}
-              >
-                Start Live Video KYC Verification
-              </Button>
-            </div>
+            <Button
+              type="primary"
+              block
+              className="mt-3"
+              icon={<VideoCameraOutlined />}
+              onClick={handleStartVideoKyc}
+              loading={kycLoading}
+            >
+              Start live video KYC
+            </Button>
           )}
-
-          {/* Contact Actions for Pending Signups */}
           {driver.status === "pending_verification" && driver.onboarding_status === "DOCS_SUBMITTED" && (
-            <div className="mt-4 flex gap-2">
-              <Button
-                type="primary"
-                className="flex-1 bg-green-500 hover:bg-green-600 border-0 flex items-center justify-center font-bold"
-                onClick={() => window.open(`https://wa.me/${driver.phone_number.replace(/\D/g, '')}`, '_blank')}
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" className="mr-1.5"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.888-.788-1.487-1.761-1.66-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.01c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" /></svg>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button onClick={() => window.open(`https://wa.me/${driver.phone_number.replace(/\D/g, "")}`, "_blank")}>
                 WhatsApp
               </Button>
-              <Button
-                type="primary"
-                className="flex-1 bg-indigo-500 hover:bg-indigo-600 border-0 flex items-center justify-center font-bold"
-                onClick={() => window.open(`tel:${driver.phone_number}`, '_self')}
-              >
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="mr-1.5"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
-                Call
-              </Button>
+              <Button onClick={() => window.open(`tel:${driver.phone_number}`, "_self")}>Call</Button>
             </div>
           )}
 
-          {/* Full Driver Details */}
-          <div className="mt-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3 flex flex-col gap-2">
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Driver ID
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-mono font-bold flex items-center gap-1 group">
-                {(driver as any).t2driver || driver.id?.substring(0, 8)}
-                <CopyOutlined
-                  className="cursor-pointer text-slate-400 opacity-0 group-hover:opacity-100 transition-opacity"
+          {/* Details */}
+          <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 m-0 rounded-lg border border-gray-100 dark:border-gray-800 p-3">
+            <Field
+              label="Driver ID"
+              value={
+                <button
+                  type="button"
+                  className="p-0 border-0 bg-transparent cursor-pointer font-mono text-gray-900 dark:text-gray-100 hover:text-brand-600 inline-flex items-center gap-1"
                   onClick={() => {
-                    navigator.clipboard.writeText((driver as any).t2driver || driver.id || "");
-                    message.success("Driver ID copied!");
+                    navigator.clipboard.writeText(driver.t2driver || driver.id || "");
+                    message.success("Driver ID copied");
                   }}
-                />
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Alt Phone
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-bold">
-                {driver.alternate_contact || "N/A"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Email
-              </span>
-              <span
-                className="text-slate-800 dark:text-slate-100 font-bold truncate max-w-[140px]"
-                title={driver.email}
-              >
-                {driver.email || "N/A"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                DOB
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-bold">
-                {driver.dob || (driver as any).date_of_birth || "N/A"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Gender
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-bold capitalize">
-                {driver.gender || "N/A"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px] pt-1.5 border-t border-slate-50 dark:border-slate-700/50">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Role
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-bold capitalize">
-                {driver.role || "Normal"}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Status
-              </span>
-              <Tag
-                className="m-0 border-0 font-bold text-[10px] uppercase"
-                color={driver.status === "active" ? "green" : "orange"}
-              >
-                {driver.status}
-              </Tag>
-            </div>
-            <div className="flex flex-col gap-1 text-[11px] pt-1.5 border-t border-slate-50 dark:border-slate-700/50">
-              <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                Full Address
-              </span>
-              <span className="text-slate-800 dark:text-slate-100 font-medium leading-tight">
-                {driver.address
-                  ? `${driver.address.street || ""}, ${driver.address.city || ""}, ${driver.address.state || ""} - ${driver.address.pincode || ""}`
-                  : "N/A"}
-              </span>
-            </div>
-            <div className="flex flex-col gap-1 text-[11px] pt-1.5 border-t border-slate-50 dark:border-slate-700/50">
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                  Joined
-                </span>
-                <span className="text-slate-800 dark:text-slate-100 font-bold">
-                  {driver.created_at
-                    ? dayjs(driver.created_at).format("DD MMM YYYY, hh:mm A")
-                    : "N/A"}
-                </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                  Last Update
-                </span>
-                <span className="text-slate-800 dark:text-slate-100 font-bold">
-                  {driver.updated_at
-                    ? dayjs(driver.updated_at).format("DD MMM YYYY, hh:mm A")
-                    : "N/A"}
-                </span>
-              </div>
-            </div>
-          </div>
+                >
+                  {driver.t2driver || driver.id?.substring(0, 8)}
+                  <CopyOutlined className="text-[10px] text-gray-400" />
+                </button>
+              }
+            />
+            <Field label="Status" value={<UiBadge tone={DRIVER_STATUS_TONE[driver.status] || "amber"} dot>{formatStatusLabel(driver.status)}</UiBadge>} />
+            <Field label="Alternate phone" value={driver.alternate_contact} />
+            <Field label="Gender" value={driver.gender ? formatStatusLabel(driver.gender) : undefined} />
+            <Field label="Email" value={driver.email} className="col-span-2" />
+            <Field label="Date of birth" value={driver.dob || driver.date_of_birth} />
+            <Field label="Membership" value={formatStatusLabel(driver.role || "normal")} />
+            <Field
+              label="Address"
+              className="col-span-2"
+              value={
+                [driver.address?.street, driver.address?.city, driver.address?.state].filter(Boolean).join(", ") +
+                  (driver.address?.pincode ? ` – ${driver.address.pincode}` : "") || undefined
+              }
+            />
+            <Field label="Applied" value={driver.created_at ? dayjs(driver.created_at).format("DD MMM YYYY, h:mm A") : undefined} />
+            <Field label="Last update" value={driver.updated_at ? dayjs(driver.updated_at).format("DD MMM YYYY, h:mm A") : undefined} />
+          </dl>
 
-          {/* Vehicle Basic Details (if any) */}
           {driver.vehicle && (
-            <div className="mt-3 bg-orange-50/50 dark:bg-orange-900/10 border border-orange-100 dark:border-orange-900/30 rounded-xl p-3 flex flex-col gap-2">
-              <div className="flex items-center gap-2 mb-1">
-                <CarOutlined className="text-orange-500" />
-                <span className="text-[10px] font-black text-orange-600 dark:text-orange-500 uppercase tracking-widest">
-                  Vehicle Details
-                </span>
-              </div>
-              <div className="flex justify-between items-center text-[11px]">
-                <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                  Number
-                </span>
-                <span className="text-slate-800 dark:text-slate-100 font-mono font-bold uppercase">
-                  {driver.vehicle.vehicle_number || "N/A"}
-                </span>
-              </div>
-              <div className="flex justify-between items-center text-[11px]">
-                <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                  Model
-                </span>
-                <span className="text-slate-800 dark:text-slate-100 font-bold">
-                  {driver.vehicle.vehicle_model || "N/A"}
-                </span>
-              </div>
-              <div className="flex justify-between items-center text-[11px]">
-                <span className="text-slate-500 dark:text-slate-400 font-medium uppercase tracking-widest">
-                  Type / Fuel
-                </span>
-                <span className="text-slate-800 dark:text-slate-100 font-bold capitalize">
-                  {driver.vehicle.vehicle_type || "N/A"} / {driver.vehicle.fuel_type || "N/A"}
-                </span>
-              </div>
-            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 m-0 rounded-lg border border-gray-100 dark:border-gray-800 p-3">
+              <p className="col-span-2 m-0 text-[12px] font-semibold text-gray-700 dark:text-gray-200 flex items-center gap-1.5">
+                <CarOutlined /> Vehicle
+              </p>
+              <Field label="Number" value={driver.vehicle.vehicle_number && <span className="font-mono uppercase">{driver.vehicle.vehicle_number}</span>} />
+              <Field label="Model" value={driver.vehicle.vehicle_model} />
+              <Field label="Type" value={driver.vehicle.vehicle_type ? formatStatusLabel(driver.vehicle.vehicle_type) : undefined} />
+              <Field label="Fuel" value={driver.vehicle.fuel_type ? formatStatusLabel(driver.vehicle.fuel_type) : undefined} />
+            </dl>
           )}
 
-          <Divider className="my-4 text-xs font-bold text-slate-400 uppercase tracking-widest">
+          <p className="mt-5 mb-2 text-[12px] font-semibold text-gray-500 uppercase tracking-wide">
             Documents ({combinedDocs.length})
-          </Divider>
+          </p>
 
           <div className="flex flex-col gap-2 flex-grow">
             {combinedDocs.map((doc) => (
@@ -624,9 +504,9 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                   setIsRejectingDoc(false);
                   setDocRejectReason("");
                 }}
-                className={`p-3 rounded-xl cursor-pointer border transition-all duration-200 flex items-center justify-between ${selectedDoc?.id === doc.id
-                  ? "bg-indigo-50 border-indigo-200 dark:bg-indigo-900/30 dark:border-indigo-800 shadow-sm"
-                  : "bg-white border-slate-200 dark:bg-slate-800 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700"
+                className={`p-2.5 rounded-lg cursor-pointer border transition-colors flex items-center justify-between ${selectedDoc?.id === doc.id
+                  ? "bg-brand-50 border-brand-300 dark:bg-brand-500/10 dark:border-brand-500/40"
+                  : "bg-white border-gray-200 dark:bg-gray-900 dark:border-gray-800 hover:border-brand-200 dark:hover:border-brand-500/30"
                   }`}
               >
                 <div className="flex items-center gap-3">
@@ -739,7 +619,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                       <Button
                         size="small"
                         type="primary"
-                        className="bg-emerald-500"
+                        className="!bg-emerald-600 hover:!bg-emerald-700"
                         onClick={() => handleVerifySingleDoc("verified")}
                         loading={loading}
                       >
@@ -758,7 +638,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                 />
               )}
 
-              <div className="flex-1 bg-slate-100 dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 relative overflow-hidden flex items-center justify-center">
+              <div className="flex-1 bg-gray-100 dark:bg-gray-950 rounded-xl border border-gray-200 dark:border-gray-800 relative overflow-hidden flex items-center justify-center">
                 <div className="absolute top-4 right-4 z-10 flex flex-col gap-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur-md p-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm mt">
                   <Button type="text" icon={<ZoomInOutlined />} onClick={handleZoomIn} />
                   <Button type="text" icon={<ZoomOutOutlined />} onClick={handleZoomOut} />
@@ -843,7 +723,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
       </div>
 
       {/* Footer Action Bar */}
-      <div className="border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-800/50 p-4 px-6 rounded-b-lg">
+      <div className="border-t border-gray-100 dark:border-gray-800 flex items-center justify-between bg-white dark:bg-gray-900 py-3 px-6 rounded-b-lg">
         {isRejecting ? (
           <div className="flex-1 flex items-center gap-2 w-full">
             <Select
@@ -880,7 +760,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                   <Button
                     type="primary"
                     size="large"
-                    className="bg-emerald-500 hover:bg-emerald-600 border-none font-bold px-8 shadow-lg shadow-emerald-500/30"
+                    className="!bg-emerald-600 hover:!bg-emerald-700 border-none font-semibold px-6"
                     icon={<CheckCircleOutlined />}
                     onClick={handleApproveDocuments}
                     loading={loading}
@@ -894,7 +774,7 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver, open,
                   <Button
                     type="primary"
                     size="large"
-                    className="bg-emerald-500 hover:bg-emerald-600 border-none font-bold px-8 shadow-lg shadow-emerald-500/30"
+                    className="!bg-emerald-600 hover:!bg-emerald-700 border-none font-semibold px-6"
                     icon={<CheckCircleOutlined />}
                     onClick={handleActivateFinalDriver}
                     loading={loading}

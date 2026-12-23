@@ -16,22 +16,17 @@ import { useAppDispatch } from "../../store/hooks";
 import { updateDriverStatus } from "../../store/slices/driverSlice";
 import type { ColumnsType } from "antd/es/table";
 import type { Driver } from "../../store/slices/driverSlice";
-import {
-  CopyOutlined,
-  MoreOutlined,
-  EyeOutlined,
-  EditOutlined,
-  StopOutlined,
-  ClockCircleOutlined,
-  FileTextOutlined,
-
-} from "@ant-design/icons";
+import { EyeOutlined, EditOutlined, StopOutlined, ClockCircleOutlined } from "@ant-design/icons";
+import { Copy, MoreHorizontal, Star, Users } from "lucide-react";
+import dayjs from "dayjs";
 
 import DriverDetails, { getMediaUrl } from "../DriverDetails/DriverDetails";
 import { useGetHeight } from "../../utilities/customheightWidth";
 import { useHasPermission } from "../../hooks/usePermission";
 import { getSignupSourceBadge } from "../../utils/driverSource";
 import { getDriverVerificationSummary, type VerificationStageState } from "../../utils/driverOnboarding";
+import { isDriverOnline, DRIVER_STATUS_TONE, formatStatusLabel, getOnboardingStep } from "../../utils/driverStatus";
+import { Badge, EmptyState, type Tone } from "../ui";
 
 interface DriverTableProps {
   data: Driver[];
@@ -39,11 +34,14 @@ interface DriverTableProps {
   currentPage?: number;
   pageSize?: number;
   onPageChange?: (page: number, size: number) => void;
+  /** "applications" swaps fleet metrics (rating, earnings, duty) for onboarding progress. */
+  variant?: "fleet" | "applications";
 }
 
 
 
-const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange }: DriverTableProps) => {
+const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange, variant = "fleet" }: DriverTableProps) => {
+  const isApplications = variant === "applications";
   const contentRef = useRef<HTMLDivElement>(null);
   const tableHeight = useGetHeight(contentRef);
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
@@ -161,275 +159,253 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange 
     "Inappropriate behavior reported by passenger.",
   ];
 
+  const stageIcon: Record<VerificationStageState, string> = {
+    verified: "✓",
+    rejected: "✕",
+    retest: "↻",
+    in_progress: "•",
+    pending: "○",
+  };
+  const stageStyle: Record<VerificationStageState, string> = {
+    verified: "bg-emerald-500 text-white",
+    in_progress: "bg-sky-500 text-white",
+    retest: "bg-purple-500 text-white",
+    rejected: "bg-rose-500 text-white",
+    pending: "bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-400",
+  };
+
+  const copyId = (id: string) => {
+    navigator.clipboard.writeText(id);
+    message.success("Driver ID copied");
+  };
+
   const columns: ColumnsType<Driver> = [
     {
-      title: "DRIVER",
+      title: "Driver",
       dataIndex: "full_name",
       key: "driver",
-      width: 170,
+      width: 240,
       fixed: "left" as const,
-      render: (_, record) => (
-        <div className="flex items-center gap-2.5">
-          <Avatar
-            src={getMediaUrl(record.profilePicUrl || record.profile_pic_url)}
-            size={28}
-            style={{
-              background: record.profilePicUrl || record.profile_pic_url ? undefined : "#e0e7ff",
-              color: "#4f46e5",
-              fontWeight: 600,
-              fontSize: "12px",
-            }}
-            className="flex-shrink-0"
-          >
-            {record.full_name?.charAt(0)}
-          </Avatar>
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-semibold text-slate-800 dark:text-slate-100 text-[13px] truncate">
-              {record.full_name}
-            </span>
-            <Tooltip title="Verified Profile">
-              <span className="text-emerald-500 flex items-center">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-              </span>
-            </Tooltip>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: "DRIVER ID",
-      key: "driver_id",
-      width: 130,
-      render: (_, record) => (
-        <div className="flex items-center gap-1.5 group/copy">
-          <span className="text-slate-500 dark:text-slate-400 text-[12px] font-medium font-mono truncate">
-            {record.t2driver || record.driverId || record.driver_id || record.id || "VDD-NEW"}
-          </span>
-          <Tooltip title="Copy ID">
-            <CopyOutlined
-              className="text-[12px] text-slate-300 hover:text-indigo-500 cursor-pointer transition-colors opacity-0 group-hover/copy:opacity-100 flex-shrink-0"
-              onClick={(e) => {
-                e.stopPropagation();
-                const idToCopy = record.t2driver || record.driverId || record.driver_id || record.id || "";
-                navigator.clipboard.writeText(idToCopy);
-                message.success({
-                  content: "Driver ID copied",
-                  className: "premium-message",
-                  icon: <CopyOutlined className="text-indigo-500" />,
-                });
-              }}
-            />
-          </Tooltip>
-        </div>
-      ),
-    },
-    {
-      title: "DUTY",
-      key: "duty_status",
-      width: 110,
+      sorter: (a: Driver, b: Driver) => (a.full_name || "").localeCompare(b.full_name || ""),
       render: (_, record) => {
-        const isOnline = record.availability?.online === true || record.is_online === true || record.isOnDuty === true || record.duty_status === "online";
+        const pic = record.profilePicUrl || record.profile_pic_url;
+        const displayId = record.t2driver || record.driverId || record.driver_id || record.id || "";
+        const online = isDriverOnline(record);
         return (
-          <div className="flex items-center gap-1.5">
-            <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"}`}></span>
-            <span className={`text-[11px] font-bold tracking-wider uppercase ${isOnline ? "text-emerald-600 dark:text-emerald-500" : "text-slate-500 dark:text-slate-400"}`}>
-              {isOnline ? "Online" : "Offline"}
-            </span>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative shrink-0">
+              <Avatar
+                src={getMediaUrl(pic)}
+                size={36}
+                className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 font-semibold"
+              >
+                {record.full_name?.charAt(0)?.toUpperCase()}
+              </Avatar>
+              <Tooltip title={online ? "Online" : "Offline"}>
+                <span
+                  className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-white dark:ring-gray-900 ${online ? "bg-emerald-500" : "bg-gray-300 dark:bg-gray-600"}`}
+                />
+              </Tooltip>
+            </div>
+            <div className="min-w-0">
+              <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">
+                {record.full_name || "Unnamed driver"}
+              </p>
+              {displayId && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    copyId(displayId);
+                  }}
+                  className="vd-copy group/copy inline-flex items-center gap-1 p-0 border-0 bg-transparent cursor-pointer text-[12px] font-mono text-gray-500 dark:text-gray-400 hover:text-brand-600 dark:hover:text-brand-300"
+                  title="Copy ID"
+                >
+                  <span className="truncate max-w-[150px]">{displayId}</span>
+                  <Copy size={11} className="opacity-0 group-hover/copy:opacity-100 transition-opacity" />
+                </button>
+              )}
+            </div>
           </div>
         );
       },
     },
     {
-      title: "SOURCE / VERIFICATION",
-      key: "documents",
-      width: 260,
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      width: 130,
+      sorter: (a: Driver, b: Driver) => (a.status || "").localeCompare(b.status || ""),
+      render: (status: string, record) => (
+        <div className="flex flex-col items-start gap-1">
+          <Tooltip title={record.status_reason || undefined}>
+            <span>
+              <Badge tone={DRIVER_STATUS_TONE[status?.toLowerCase()] || "gray"} dot>
+                {formatStatusLabel(status)}
+              </Badge>
+            </span>
+          </Tooltip>
+          {!isApplications && (
+            <span className={`text-[11px] font-medium ${isDriverOnline(record) ? "text-emerald-600 dark:text-emerald-400" : "text-gray-400"}`}>
+              {isDriverOnline(record) ? "On duty" : "Off duty"}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "Verification",
+      key: "verification",
+      width: 210,
       render: (_, record) => {
-        const sourceBadge = getSignupSourceBadge(record.signup_source);
         const summary = getDriverVerificationSummary(record);
-
-        const pillStyles: Record<VerificationStageState, string> = {
-          verified:
-            "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20",
-          in_progress:
-            "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400 border-sky-200 dark:border-sky-500/20",
-          retest:
-            "bg-purple-50 text-purple-700 dark:bg-purple-500/10 dark:text-purple-400 border-purple-200 dark:border-purple-500/20",
-          rejected:
-            "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400 border-rose-200 dark:border-rose-500/20",
-          pending:
-            "bg-slate-50 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700",
-        };
-
+        const kycWaiting = record.onboarding_status === "VIDEO_KYC_WAITING";
+        const kycInCall = record.onboarding_status === "VIDEO_KYC_IN_PROGRESS";
         return (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {sourceBadge && (
-                <span className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-sm w-fit ${sourceBadge.badgeClassName}`}>
-                  {sourceBadge.label}
-                </span>
-              )}
-              {record.onboarding_status === "VIDEO_KYC_WAITING" && (
-                <span className="inline-flex items-center gap-1 bg-cyan-50 text-cyan-600 dark:bg-cyan-500/10 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit animate-pulse">
-                  📹 KYC Req
-                </span>
-              )}
-              {record.onboarding_status === "VIDEO_KYC_IN_PROGRESS" && (
-                <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-sm w-fit">
-                  📞 In Call
-                </span>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 flex-nowrap whitespace-nowrap">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-1.5">
               {summary.stages.map((stage) => (
                 <Tooltip
                   key={stage.key}
                   title={`${stage.title}: ${stage.label}${stage.detail ? ` (${stage.detail})` : ""}`}
                 >
-                  <span
-                    className={`inline-flex items-center gap-1 whitespace-nowrap text-[10px] font-semibold px-1.5 py-0.5 rounded border ${pillStyles[stage.state]}`}
-                  >
-                    <span>
-                      {stage.state === "verified"
-                        ? "✓"
-                        : stage.state === "rejected"
-                          ? "✕"
-                          : stage.state === "retest"
-                            ? "↻"
-                            : stage.state === "in_progress"
-                              ? "●"
-                              : "○"}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-600 dark:text-gray-300">
+                    <span
+                      className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold ${stageStyle[stage.state]}`}
+                    >
+                      {stageIcon[stage.state]}
                     </span>
-                    <span>{stage.shortTitle}</span>
+                    {stage.shortTitle}
                   </span>
                 </Tooltip>
               ))}
             </div>
-
-            <div className="inline-flex items-center gap-1.5 px-0.5">
-              <FileTextOutlined className="text-slate-400 text-[11px]" />
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                {summary.docsVerifiedCount}/{summary.docsTotalCount} Docs • {summary.overallLabel}
+            <div className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+              <span>
+                {summary.docsVerifiedCount}/{summary.docsTotalCount} docs
               </span>
+              {kycWaiting && <Badge tone="sky" className="animate-pulse">KYC requested</Badge>}
+              {kycInCall && <Badge tone="amber">In KYC call</Badge>}
             </div>
           </div>
         );
       },
     },
     {
-      title: "STATUS",
-      dataIndex: "status",
-      width: 150,
-      key: "status",
-      sorter: (a: Driver, b: Driver) => a.status.localeCompare(b.status),
-      render: (status: string) => {
-        const isActive = status?.toLowerCase() === "active";
-        return (
-          <div className="inline-flex items-center px-1 py-0.5">
-            <span className={`text-[11px] font-bold uppercase tracking-wider ${isActive ? "text-emerald-600 dark:text-emerald-500" : "text-slate-500 dark:text-slate-400"}`}>
-              {status.replace("_", " ")}
-            </span>
-          </div>
-        );
+      title: "Source",
+      key: "source",
+      width: 120,
+      render: (_, record) => {
+        const source = getSignupSourceBadge(record.signup_source);
+        if (!source) return <span className="text-[12px] text-gray-400">—</span>;
+        const tone: Tone = source.source === "offline" ? "amber" : source.source === "web" ? "brand" : "sky";
+        return <Badge tone={tone}>{source.label.replace(/^[^\p{L}]+/u, "")}</Badge>;
       },
     },
     {
-      title: "CONTACT",
+      title: "Contact",
       key: "contact",
-      width: 180,
+      width: 200,
       render: (_, record) => (
-        <div className="flex flex-col">
-          <span className="text-[13px] font-medium text-slate-700 dark:text-slate-200 truncate">
-            {record.phone_number}
-          </span>
-          <span className="text-[12px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
-            {record.email}
-          </span>
+        <div className="min-w-0">
+          <p className="m-0 text-[13px] text-gray-800 dark:text-gray-200 truncate tabular-nums">
+            {record.phone_number || "—"}
+          </p>
+          <p className="m-0 text-[12px] text-gray-400 dark:text-gray-500 truncate">{record.email}</p>
         </div>
       ),
     },
+    ...(isApplications
+      ? ([
     {
-      title: "RATING",
+      title: "Current step",
+      key: "step",
+      width: 210,
+      sorter: (a: Driver, b: Driver) => (a.onboarding_status || "").localeCompare(b.onboarding_status || ""),
+      render: (_, record) => {
+        const step = getOnboardingStep(record.onboarding_status);
+        return step ? <Badge tone={step.tone}>{step.label}</Badge> : <span className="text-[12px] text-gray-400">Not started</span>;
+      },
+    },
+        ] as ColumnsType<Driver>)
+      : ([
+    {
+      title: "Rating",
       dataIndex: "rating",
-      width: 110,
       key: "rating",
+      width: 90,
       sorter: (a: Driver, b: Driver) => (Number(a.rating) || 0) - (Number(b.rating) || 0),
-      render: (rating: any) => {
-        const numericRating = Number(rating) || 0;
-        return (
-          <div className="flex items-center gap-1">
-            <span className="text-[13px] font-semibold text-slate-700 dark:text-slate-200">
-              {numericRating.toFixed(1)}
-            </span>
-            <span className="text-amber-400 text-[14px] leading-none -mt-[2px]">★</span>
-          </div>
+      render: (rating: number | string | undefined) => {
+        const value = Number(rating) || 0;
+        return value > 0 ? (
+          <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-gray-800 dark:text-gray-100 tabular-nums">
+            <Star size={13} className="fill-amber-400 text-amber-400" />
+            {value.toFixed(1)}
+          </span>
+        ) : (
+          <span className="text-[12px] text-gray-400">New</span>
         );
       },
     },
     {
-      title: "EARNINGS",
+      title: "Earnings",
       dataIndex: ["payments", "total_earnings"],
-      width: 150,
       key: "earnings",
-      sorter: (a: Driver, b: Driver) =>
-        (a.payments?.total_earnings || 0) - (b.payments?.total_earnings || 0),
+      width: 120,
+      align: "right" as const,
+      sorter: (a: Driver, b: Driver) => (a.payments?.total_earnings || 0) - (b.payments?.total_earnings || 0),
       render: (earnings: number) => (
-        <div className="flex items-center text-[14px]">
-          <span className="text-slate-400 mr-1.5 font-medium text-[13px]">₹</span>
-          <span className="font-semibold text-slate-700 dark:text-slate-200">
-            {(earnings || 0).toLocaleString()}
-          </span>
-        </div>
+        <span className="text-[13px] font-semibold text-gray-800 dark:text-gray-100 tabular-nums">
+          ₹{(earnings || 0).toLocaleString("en-IN")}
+        </span>
       ),
     },
+        ] as ColumnsType<Driver>)),
     {
-      title: "ACTIONS",
+      title: isApplications ? "Applied" : "Joined",
+      dataIndex: "created_at",
+      key: "joined",
+      width: 110,
+      sorter: (a: Driver, b: Driver) => dayjs(a.created_at || 0).valueOf() - dayjs(b.created_at || 0).valueOf(),
+      render: (date?: string) =>
+        date ? (
+          <Tooltip title={dayjs(date).format("DD MMM YYYY, h:mm A")}>
+            <span className="text-[12px] text-gray-600 dark:text-gray-300">{dayjs(date).format("DD MMM YYYY")}</span>
+          </Tooltip>
+        ) : (
+          <span className="text-[12px] text-gray-400">—</span>
+        ),
+    },
+    {
+      title: "",
       key: "action",
-      width: 90,
+      width: 56,
       fixed: "right" as const,
       align: "center" as const,
       render: (_, record) => {
         const menuItems = [
-          {
-            key: "view",
-            icon: <EyeOutlined className="text-gray-400" />,
-            label: "View Details",
-          },
+          { key: "view", icon: <EyeOutlined />, label: "View details" },
           ...(canUpdateDriver
             ? [
-              {
-                key: "edit",
-                icon: <EditOutlined />,
-                label: "Edit Profile",
-              },
-              {
-                key: "block",
-                icon: <StopOutlined />,
-                label: "Block Driver",
-                danger: true,
-              },
-              {
-                key: "suspend",
-                icon: <ClockCircleOutlined />,
-                label: "Suspend Driver",
-                style: { color: "#fa8c16" },
-              },
-            ]
+                { key: "edit", icon: <EditOutlined />, label: "Edit profile" },
+                { type: "divider" as const },
+                { key: "suspend", icon: <ClockCircleOutlined />, label: "Suspend driver", style: { color: "#d97706" } },
+                { key: "block", icon: <StopOutlined />, label: "Block driver", danger: true },
+              ]
             : []),
         ];
         return (
           <Dropdown
-            menu={{
-              items: menuItems,
-              onClick: ({ key }) => handleMenuClick(key, record),
-            }}
+            menu={{ items: menuItems, onClick: ({ key }) => handleMenuClick(key, record) }}
             trigger={["click"]}
             placement="bottomRight"
           >
             <Button
               type="text"
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-              icon={<MoreOutlined className="text-[18px]" />}
+              size="small"
+              aria-label="Driver actions"
+              className="!text-gray-400 hover:!text-gray-700 dark:hover:!text-gray-200"
+              icon={<MoreHorizontal size={16} />}
               onClick={(e) => e.stopPropagation()}
             />
           </Dropdown>
@@ -440,168 +416,40 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange 
 
   return (
     <>
-      <style>
-        {`
-          .premium-table-flat .ant-table-thead > tr > th {
-            background: #f8fafc !important;
-            border-bottom: 1px solid #f1f5f9 !important;
-            border-top: 1px solid #f1f5f9 !important;
-            color: #64748b !important;
-            font-weight: 700 !important;
-            text-transform: uppercase !important;
-            letter-spacing: 0.05em !important;
-            font-size: 10px !important;
-            padding: 10px 12px !important;
-          }
-          .premium-table-flat .ant-table-thead > tr > th::before {
-            display: block !important;
-            background-color: #e2e8f0 !important;
-            width: 1px !important;
-            height: 1.4em !important;
-            top: 50% !important;
-            transform: translateY(-50%) !important;
-          }
-          .premium-table-flat .ant-table-row {
-            cursor: pointer;
-            transition: all 0.2s ease;
-          }
-          .premium-table-flat .ant-table-row > td {
-            border-bottom: 1px solid #f8fafc !important;
-            padding: 4px 12px !important;
-            background: #ffffff !important;
-          }
-          .premium-table-flat .ant-table-row:hover > td {
-            background: #f8fafc !important;
-          }
-          .premium-table-flat .ant-table-tbody > tr > td.ant-table-column-sort {
-            background: #ffffff !important;
-          }
-          .premium-table-flat .ant-table-row:hover > td.ant-table-column-sort {
-            background: #f8fafc !important;
-          }
-          .premium-table-flat .ant-table-thead > tr > th.ant-table-column-has-sorters:hover {
-            background: #f8fafc !important;
-          }
-          .premium-table-flat .ant-table {
-            background: transparent !important;
-          }
-          .premium-table-flat .ant-table-cell-fix-left,
-          .premium-table-flat .ant-table-cell-fix-right {
-            background: #ffffff !important;
-          }
-          .premium-table-flat .ant-table-cell-fix-left::after,
-          .premium-table-flat .ant-table-cell-fix-right::after {
-            box-shadow: none !important;
-          }
-          .premium-table-flat .ant-table-row:hover > .ant-table-cell-fix-left,
-          .premium-table-flat .ant-table-row:hover > .ant-table-cell-fix-right {
-            background: #f8fafc !important;
-          }
-          .premium-table-flat .ant-table-thead > tr > .ant-table-cell-fix-left,
-          .premium-table-flat .ant-table-thead > tr > .ant-table-cell-fix-right {
-            background: #ffffff !important;
-          }
-          .premium-table-flat .ant-table-cell-fix-left-last::after,
-          .premium-table-flat .ant-table-cell-fix-right-first::after {
-            box-shadow: none !important;
-          }
-          
-          /* BULLETPROOF DARK MODE OVERRIDES */
-          html.dark .premium-table-flat .ant-table-thead > tr > th {
-            background: #0f172a !important;
-            border-bottom: 1px solid #1e293b !important;
-            color: #94a3b8 !important;
-          }
-          html.dark .premium-table-flat .ant-table-cell-fix-left,
-          html.dark .premium-table-flat .ant-table-cell-fix-right {
-            background: #0f172a !important;
-          }
-          html.dark .premium-table-flat .ant-table-row > td {
-            border-bottom: 1px solid #1e293b !important;
-            background: #0f172a !important;
-          }
-          html.dark .premium-table-flat .ant-table-row:hover > td,
-          html.dark .premium-table-flat .ant-table-row:hover > .ant-table-cell-fix-left,
-          html.dark .premium-table-flat .ant-table-row:hover > .ant-table-cell-fix-right {
-            background: #1e293b !important;
-          }
-          html.dark .premium-table-flat .ant-table-tbody > tr > td.ant-table-column-sort {
-            background: #0f172a !important;
-          }
-          html.dark .premium-table-flat .ant-table-row:hover > td.ant-table-column-sort {
-            background: #1e293b !important;
-          }
-          html.dark .premium-table-flat .ant-table-thead > tr > th.ant-table-column-has-sorters:hover {
-            background: #1e293b !important;
-          }
-          html.dark .premium-table-flat .ant-table-thead > tr > .ant-table-cell-fix-left,
-          html.dark .premium-table-flat .ant-table-thead > tr > .ant-table-cell-fix-right {
-            background: #0f172a !important;
-          }
-          
-          /* Visual Table Box */
-          .premium-table-flat,
-          .premium-table-flat .ant-spin-nested-loading,
-          .premium-table-flat .ant-spin-container {
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-          }
-          .premium-table-flat .ant-table {
-            flex: 1;
-          }
-          
-          .premium-table-flat .ant-table-container {
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            background: #ffffff;
-            overflow: hidden;
-            height: 100%;
-          }
-          html.dark .premium-table-flat .ant-table-container {
-            border-color: #1e293b;
-            background: #0f172a;
-          }
-
-          .premium-pagination {
-            display: none !important;
-          }
-        `}
-      </style>
       <div ref={contentRef} className="h-full w-full flex flex-col">
         <Table
           key={tableHeight}
-          rowSelection={{
-            type: 'checkbox',
-            onChange: (selectedRowKeys) => {
-              console.log('selectedRowKeys: ', selectedRowKeys);
-            },
-            columnWidth: 40,
-          }}
           columns={columns}
           dataSource={data}
           rowKey={(record) => record.driver_id || record.id || ""}
           pagination={
             currentPage && pageSize && onPageChange
               ? {
-                current: currentPage,
-                pageSize: pageSize,
-                total: data.length,
-                position: ["none"],
-                onChange: onPageChange,
-              }
+                  current: currentPage,
+                  pageSize: pageSize,
+                  total: data.length,
+                  position: ["none"],
+                  onChange: onPageChange,
+                }
               : false
           }
+          locale={{
+            emptyText: (
+              <EmptyState
+                icon={<Users size={20} />}
+                title="No drivers found"
+                description="Try a different search or clear some filters."
+              />
+            ),
+          }}
           showSorterTooltip={false}
           tableLayout="fixed"
-          size="small"
-          scroll={{ y: Math.floor(tableHeight ? tableHeight : 0), x: 1250 }}
-          className="premium-table-flat"
+          scroll={{ y: Math.floor(tableHeight ? tableHeight : 0), x: 1280 }}
+          className="vd-table"
           onRow={(record) => ({
             onClick: (event) => {
               const target = event.target as HTMLElement;
-              const isActionClick = target.closest(".ant-dropdown-trigger") || target.closest(".ant-checkbox-wrapper");
-              if (!isActionClick) {
+              if (!target.closest(".ant-dropdown-trigger") && !target.closest(".vd-copy")) {
                 openDrawer(record);
               }
             },
