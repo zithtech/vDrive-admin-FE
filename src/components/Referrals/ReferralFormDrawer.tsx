@@ -1,275 +1,229 @@
-import React, { useEffect } from "react";
-import { Drawer, Form, InputNumber, Select, Switch, Button, Typography } from "antd";
-import { GiftOutlined, CloseOutlined, UserOutlined } from "@ant-design/icons";
-import { type ReferralConfig, type ReferralConfigPayload } from "../../store/slices/referralSlice";
-import { useHasPermission } from "../../hooks/usePermission";
-import { useAppSelector } from "../../store/hooks";
+import React, { useEffect, useState } from "react";
+import { Button, Drawer, InputNumber, Segmented, Switch } from "antd";
+import { Gift, UserPlus, Users, X } from "lucide-react";
+import { useAppDispatch } from "../../store/hooks";
+import { addReferralConfig, updateReferralConfig, type ReferralConfig } from "../../store/slices/referralSlice";
+import { messageApi } from "../../utilities/antdStaticHolder";
+import { AUDIENCE_LABEL, TRIGGER_TEXT, rewardText, type Audience, type RewardType } from "./referralUtils";
 
-const { Title, Text } = Typography;
-
-interface ReferralFormDrawerProps {
-  visible: boolean;
+interface Props {
+  open: boolean;
+  rule: ReferralConfig | null;
+  defaultAudience: Audience;
+  /** The rule currently on for each audience, to warn that saving this one as "on" replaces it. */
+  activeRules: Partial<Record<Audience, ReferralConfig>>;
+  canSave: boolean;
   onClose: () => void;
-  onSubmit: (values: ReferralConfigPayload) => void;
-  initialValues?: ReferralConfig | null;
-  defaultTarget?: "CUSTOMER" | "DRIVER";
-  loading?: boolean;
 }
 
-const ReferralFormDrawer: React.FC<ReferralFormDrawerProps> = ({
-  visible,
-  onClose,
-  onSubmit,
-  initialValues,
-  defaultTarget = "CUSTOMER",
-  loading,
-}) => {
-  const [form] = Form.useForm();
-  const moduleName = defaultTarget === "CUSTOMER" ? "user_referrals" : "driver_referrals";
-  const canCreate = useHasPermission(moduleName, "create");
-  const canUpdate = useHasPermission(moduleName, "update");
-  const { role } = useAppSelector((state) => state.auth);
-  const isSuperAdmin = role === "super_admin";
-  const isAllowed = isSuperAdmin || (initialValues ? canUpdate : canCreate);
+const Label = ({ children, hint }: { children: React.ReactNode; hint?: React.ReactNode }) => (
+  <div className="mb-1 flex items-baseline justify-between gap-2">
+    <label className="text-xs font-medium text-gray-700 dark:text-gray-300">{children}</label>
+    {hint && <span className="text-[11px] text-gray-400">{hint}</span>}
+  </div>
+);
+
+const RewardInput = ({
+  title,
+  icon,
+  type,
+  value,
+  onType,
+  onValue,
+  preview,
+  error,
+  disabled,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  type: RewardType;
+  value: number | null;
+  onType: (t: RewardType) => void;
+  onValue: (v: number | null) => void;
+  preview: string;
+  error: string;
+  disabled: boolean;
+}) => (
+  <section className="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+    <h4 className="flex items-center gap-2 text-[13px] font-semibold text-gray-900 dark:text-white">
+      <span className="text-gray-400">{icon}</span>
+      {title}
+    </h4>
+    <div className="grid grid-cols-[auto_1fr] items-end gap-3">
+      <div>
+        <Label>Type</Label>
+        <Segmented
+          value={type}
+          onChange={(v) => onType(v as RewardType)}
+          options={[
+            { label: "Fixed ₹", value: "FIXED" },
+            { label: "%", value: "PERCENTAGE" },
+          ]}
+          disabled={disabled}
+        />
+      </div>
+      <div>
+        <Label hint="0 = no reward">Amount</Label>
+        <InputNumber
+          className="!w-full"
+          min={0}
+          max={type === "PERCENTAGE" ? 100 : undefined}
+          precision={type === "PERCENTAGE" ? 0 : 2}
+          value={value}
+          onChange={(v) => onValue(v == null ? null : Number(v))}
+          prefix={type === "FIXED" ? "₹" : undefined}
+          suffix={type === "PERCENTAGE" ? "%" : undefined}
+          status={error ? "error" : undefined}
+          disabled={disabled}
+        />
+      </div>
+    </div>
+    {error ? <p className="text-[11px] text-red-600 dark:text-red-400">{error}</p> : <p className="text-[12px] text-gray-600 dark:text-gray-300">Gets: <span className="font-semibold text-emerald-700 dark:text-emerald-400">{preview}</span></p>}
+  </section>
+);
+
+const ReferralFormDrawer: React.FC<Props> = ({ open, rule, defaultAudience, activeRules, canSave, onClose }) => {
+  const dispatch = useAppDispatch();
+  const [audience, setAudience] = useState<Audience>(defaultAudience);
+  const [referrerType, setReferrerType] = useState<RewardType>("FIXED");
+  const [referrer, setReferrer] = useState<number | null>(100);
+  const [refereeType, setRefereeType] = useState<RewardType>("FIXED");
+  const [referee, setReferee] = useState<number | null>(50);
+  const [active, setActive] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (visible) {
-      if (initialValues) {
-        form.setFieldsValue(initialValues);
-      } else {
-        form.resetFields();
-        form.setFieldsValue({
-          is_active: true,
-          referrer_reward_type: "FIXED",
-          referee_reward_type: "FIXED",
-          user_type: defaultTarget,
-        });
-      }
+    if (!open) return;
+    if (rule) {
+      setAudience(rule.user_type);
+      setReferrerType(rule.referrer_reward_type);
+      setReferrer(Number(rule.referrer_reward));
+      setRefereeType(rule.referee_reward_type);
+      setReferee(Number(rule.referee_reward));
+      setActive(rule.is_active);
+    } else {
+      setAudience(defaultAudience);
+      setReferrerType("FIXED");
+      setReferrer(100);
+      setRefereeType("FIXED");
+      setReferee(50);
+      setActive(true);
     }
-  }, [visible, initialValues, form, defaultTarget]);
+  }, [open, rule, defaultAudience]);
 
-  const handleFinish = (values: ReferralConfigPayload) => {
-    onSubmit(values);
+  const check = (type: RewardType, v: number | null) => (v == null || v < 0 ? "Enter an amount (0 for none)" : type === "PERCENTAGE" && v > 100 ? "Keep it at 100% or less" : "");
+  const errors = { referrer: check(referrerType, referrer), referee: check(refereeType, referee) };
+  const bothZero = !errors.referrer && !errors.referee && !referrer && !referee;
+  const valid = !errors.referrer && !errors.referee && !bothZero;
+
+  const current = activeRules[audience];
+  const replaces = active && current && current.id !== rule?.id ? current : null;
+
+  const save = async () => {
+    if (!valid) return;
+    setSaving(true);
+    const data = {
+      referrer_reward: referrer ?? 0,
+      referrer_reward_type: referrerType,
+      referee_reward: referee ?? 0,
+      referee_reward_type: refereeType,
+      is_active: active,
+    };
+    try {
+      if (rule) {
+        await dispatch(updateReferralConfig({ id: rule.id, data })).unwrap();
+        messageApi.success("Referral rule saved");
+      } else {
+        await dispatch(addReferralConfig({ ...data, user_type: audience })).unwrap();
+        messageApi.success(active ? `${AUDIENCE_LABEL[audience]} referral rule is now on` : "Referral rule saved (off)");
+      }
+      onClose();
+    } catch {
+      // the global API error toast explains what went wrong
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Drawer
-      placement="right"
-      width={720}
-      onClose={onClose}
-      open={visible}
-      closable={false}
-      rootClassName="dark-drawer"
-      styles={{
-        header: { display: "none" },
-        body: { padding: 0 },
-        footer: { padding: "16px 24px" },
-      }}
-      footer={
-        <div className="flex justify-end gap-2 px-2">
-          <Button
-            onClick={onClose}
-            className="rounded-full h-11 px-8 font-bold text-gray-400 hover:text-gray-600 border-gray-200 transition-all"
-          >
-            {isAllowed ? "Cancel" : "Close"}
-          </Button>
-          {isAllowed && (
-            <Button
-              type="primary"
-              onClick={() => form.submit()}
-              loading={loading}
-              className="rounded-full h-11 px-10 font-bold !bg-gradient-to-r !from-amber-500 !to-orange-500 border-none flex items-center gap-2"
-            >
-              {initialValues ? "Update Rule" : "Create Rule"}
+    <Drawer open={open} onClose={onClose} width="min(520px, 100vw)" closable={false} destroyOnHidden styles={{ header: { display: "none" }, body: { padding: 0 } }}>
+      <div className="flex h-full flex-col">
+        <div className="flex items-center justify-between gap-3 border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+          <div>
+            <p className="text-base font-semibold text-gray-900 dark:text-white">{rule ? `Edit ${AUDIENCE_LABEL[rule.user_type].toLowerCase()} referral rule` : "New referral rule"}</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400">What people get when they invite someone</p>
+          </div>
+          <Button type="text" icon={<X size={16} />} onClick={onClose} aria-label="Close" />
+        </div>
+
+        <div className="custom-scrollbar flex-1 space-y-5 overflow-y-auto p-5">
+          {!canSave && <div className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-white/5 dark:text-gray-300">You can view this rule but your role can't change it.</div>}
+
+          <div>
+            <Label hint={rule ? "can't be changed" : undefined}>For</Label>
+            <Segmented
+              value={audience}
+              onChange={(v) => setAudience(v as Audience)}
+              options={[
+                { label: "Riders", value: "CUSTOMER" },
+                { label: "Drivers", value: "DRIVER" },
+              ]}
+              disabled={!!rule || !canSave}
+            />
+            <p className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400">{TRIGGER_TEXT[audience]}</p>
+          </div>
+
+          <RewardInput
+            title={audience === "DRIVER" ? "Driver who invites" : "Rider who invites"}
+            icon={<UserPlus size={15} />}
+            type={referrerType}
+            value={referrer}
+            onType={setReferrerType}
+            onValue={setReferrer}
+            preview={rewardText(audience, "referrer", referrerType, referrer ?? 0)}
+            error={errors.referrer}
+            disabled={!canSave}
+          />
+          <RewardInput
+            title={audience === "DRIVER" ? "New driver who joins" : "New rider who joins"}
+            icon={<Gift size={15} />}
+            type={refereeType}
+            value={referee}
+            onType={setRefereeType}
+            onValue={setReferee}
+            preview={rewardText(audience, "referee", refereeType, referee ?? 0)}
+            error={errors.referee}
+            disabled={!canSave}
+          />
+          {bothZero && <p className="-mt-2 text-[11px] text-red-600 dark:text-red-400">Give at least one side a reward.</p>}
+
+          <div className="flex items-center justify-between rounded-xl border border-gray-200 px-3 py-2.5 dark:border-gray-700">
+            <div className="flex items-start gap-2">
+              <Users size={15} className="mt-0.5 text-gray-400" />
+              <div>
+                <p className="text-[13px] font-medium text-gray-900 dark:text-white">{active ? "On" : "Off"}</p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">Only one rule can be on for {AUDIENCE_LABEL[audience].toLowerCase()} at a time.</p>
+              </div>
+            </div>
+            <Switch checked={active} onChange={setActive} disabled={!canSave} />
+          </div>
+          {replaces && (
+            <p className="-mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              Saving turns off the current {AUDIENCE_LABEL[audience].toLowerCase()} rule (inviter {rewardText(audience, "referrer", replaces.referrer_reward_type, replaces.referrer_reward)}, friend{" "}
+              {rewardText(audience, "referee", replaces.referee_reward_type, replaces.referee_reward)}).
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-gray-100 px-5 py-3 dark:border-gray-800">
+          <Button onClick={onClose}>{canSave ? "Cancel" : "Close"}</Button>
+          {canSave && (
+            <Button type="primary" loading={saving} disabled={!valid} onClick={save}>
+              {rule ? "Save changes" : "Create rule"}
             </Button>
           )}
         </div>
-      }
-    >
-      {/* ─── Immersive Header ─────────────────────────────────────────── */}
-      <div className="relative overflow-hidden pt-12 pb-8 px-8 bg-white dark:bg-slate-800 border-b border-gray-100 dark:border-slate-700">
-        <div className="absolute top-0 right-0 w-40 h-40 bg-amber-500/5 rounded-full -translate-y-16 translate-x-16" />
-
-        <div className="flex justify-between items-start relative z-10">
-          <div className="flex items-center gap-5">
-            <div className="relative">
-              <div className="relative w-16 h-16 bg-amber-50 dark:bg-amber-500/10 border-2 border-white dark:border-slate-800 flex items-center justify-center rounded-3xl text-amber-500 dark:text-amber-400 text-2xl">
-                <GiftOutlined />
-              </div>
-            </div>
-            <div>
-              <Title
-                level={3}
-                className="!m-0 !mb-1 font-extrabold text-gray-800 dark:text-slate-100 tracking-tight"
-              >
-                {initialValues
-                  ? isAllowed
-                    ? "Edit Referral Rule"
-                    : "View Referral Rule"
-                  : "Create Referral Rule"}
-              </Title>
-              <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest">
-                Network Growth & Referral Rewards
-              </Text>
-            </div>
-          </div>
-          <Button
-            type="text"
-            icon={<CloseOutlined className="text-gray-400" />}
-            onClick={onClose}
-            className="hover:bg-gray-100 dark:hover:bg-slate-700 rounded-full h-10 w-10 flex items-center justify-center"
-          />
-        </div>
       </div>
-
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={handleFinish}
-        className="pt-6 pb-12 space-y-4"
-        requiredMark={false}
-        disabled={!isAllowed}
-      >
-        <div className="bg-white dark:bg-slate-800/50 p-4 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm space-y-4 mx-4 mt-4">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-orange-500/10 flex items-center justify-center text-orange-500 dark:text-orange-400">
-              <UserOutlined className="text-sm" />
-            </div>
-            <span className="text-xs font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Configuration
-            </span>
-          </div>
-
-          <Form.Item
-            name="user_type"
-            label={
-              <span className="text-[10px] uppercase tracking-widest font-bold text-gray-400">
-                Target Audience
-              </span>
-            }
-            rules={[{ required: true, message: "Required" }]}
-          >
-            <Select size="large" className="rounded-2xl w-full">
-              <Select.Option value="CUSTOMER">Customers Only</Select.Option>
-              <Select.Option value="DRIVER">Drivers Only</Select.Option>
-            </Select>
-          </Form.Item>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800/50 p-4 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm space-y-4 mx-4">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center text-amber-500 dark:text-amber-400">
-              <GiftOutlined className="text-sm" />
-            </div>
-            <span className="text-xs font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Referrer Incentives
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 p-4 bg-gray-50 dark:bg-slate-800 rounded-[1.5rem] border border-gray-100 dark:border-slate-700">
-            <Form.Item
-              name="referrer_reward_type"
-              label={
-                <span className="text-[10px] uppercase tracking-widest font-bold text-gray-400">
-                  Type
-                </span>
-              }
-              rules={[{ required: true }]}
-              className="m-0"
-            >
-              <Select size="large" className="rounded-xl w-full">
-                <Select.Option value="FIXED">Flat (₹)</Select.Option>
-                <Select.Option value="PERCENTAGE">Share (%)</Select.Option>
-              </Select>
-            </Form.Item>
-            <Form.Item
-              name="referrer_reward"
-              label={
-                <span className="text-[10px] uppercase tracking-widest font-bold text-gray-400">
-                  Amount/Value
-                </span>
-              }
-              rules={[{ required: true, message: "Required" }]}
-              className="m-0"
-            >
-              <InputNumber
-                size="large"
-                min={0}
-                className="!w-full rounded-xl  border-gray-200 flex items-center px-4"
-                placeholder="e.g. 100"
-              />
-            </Form.Item>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800/50 p-4 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm space-y-4 mx-4">
-          <div className="flex items-center gap-2 mb-2">
-            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-500 dark:text-blue-400">
-              <GiftOutlined className="text-sm" />
-            </div>
-            <span className="text-xs font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Referee Benefits
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 p-4 bg-gray-50 dark:bg-slate-800 rounded-[1.5rem] border border-gray-100 dark:border-slate-700">
-            <Form.Item
-              name="referee_reward_type"
-              label={
-                <span className="text-[10px] uppercase tracking-widest font-bold text-gray-400">
-                  Type
-                </span>
-              }
-              rules={[{ required: true }]}
-              className="m-0"
-            >
-              <Select size="large" className="rounded-xl w-full">
-                <Select.Option value="FIXED">Flat (₹)</Select.Option>
-                <Select.Option value="PERCENTAGE">Share (%)</Select.Option>
-              </Select>
-            </Form.Item>
-            <Form.Item
-              name="referee_reward"
-              label={
-                <span className="text-[10px] uppercase tracking-widest font-bold text-gray-400">
-                  Amount/Value
-                </span>
-              }
-              rules={[{ required: true, message: "Required" }]}
-              className="m-0"
-            >
-              <InputNumber
-                size="large"
-                min={0}
-                className="!w-full rounded-xl  border-gray-200 flex items-center px-4"
-                placeholder="e.g. 50"
-              />
-            </Form.Item>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-800/50 p-4 rounded-[2rem] border border-gray-100 dark:border-slate-700 shadow-sm mx-4 mb-8">
-          <div className="flex items-center justify-between p-1 px-4 bg-gray-50 dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-slate-700">
-            <div className="flex flex-col">
-              <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Status</span>
-              <span className="text-[10px] text-gray-400 font-medium uppercase tracking-tight">
-                Enable or disable this rule
-              </span>
-            </div>
-            <Form.Item name="is_active" valuePropName="checked" className="m-0">
-              <Switch
-                className="premium-switch-amber"
-                checkedChildren={
-                  <span className="text-[9px] font-bold uppercase tracking-tight">Active</span>
-                }
-                unCheckedChildren={
-                  <span className="text-[9px] font-bold uppercase tracking-tight">Off</span>
-                }
-              />
-            </Form.Item>
-          </div>
-        </div>
-      </Form>
     </Drawer>
   );
 };

@@ -22,7 +22,7 @@ export const hasModuleAccess = (
  */
 export const useHasPermission = (
   module: string,
-  action: "create" | "read" | "update" | "delete",
+  action: "create" | "read" | "update" | "delete" | "manage",
 ): boolean => {
   const currentUser = useAppSelector((state) => state.auth.currentUser);
 

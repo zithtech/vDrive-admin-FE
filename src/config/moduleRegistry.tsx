@@ -2,20 +2,31 @@ import React, { lazy, Suspense } from "react";
 import { Link, Navigate, type RouteObject } from "react-router-dom";
 import type { MenuProps } from "antd";
 import {
-  HomeOutlined,
-  UserOutlined,
-  DollarOutlined,
-  CheckCircleOutlined,
-  TableOutlined,
-  EnvironmentOutlined,
-  BellOutlined,
-  VideoCameraOutlined,
-} from "@ant-design/icons";
-import { PiSteeringWheel } from "react-icons/pi";
-import { RiAdminLine, RiQuestionLine } from "react-icons/ri";
-import { IoCarOutline } from "react-icons/io5";
-import { MdOutlineMoneyOff, MdOutlineAccountBalanceWallet } from "react-icons/md";
-import { AiOutlineMail } from "react-icons/ai";
+  Bell,
+  CarFront,
+  ChartColumn,
+  FileCheck2,
+  Gauge,
+  LayoutDashboard,
+  LifeBuoy,
+  Mail,
+  MapPinned,
+  MinusCircle,
+  Percent,
+  PhoneOutgoing,
+  ReceiptText,
+  Route,
+  ShieldCheck,
+  ShieldUser,
+  Siren,
+  Tags,
+  TicketPercent,
+  UserPlus,
+  Users,
+  Video,
+  Wallet,
+  WalletCards,
+} from "lucide-react";
 
 import DashBoard from "../pages/DashBoard";
 import { ModuleProtectedRoute } from "../components/ModuleProtectedRoute";
@@ -41,6 +52,7 @@ const TripDetails = lazy(
 const Drivers = lazy(
   () => import("../pages/Drivers") as Promise<{ default: React.ComponentType<any> }>,
 );
+const LiveTracking = lazy(() => import("../pages/LiveTracking"));
 const DriverApplications = lazy(
   () => import("../pages/DriverApplications") as Promise<{ default: React.ComponentType<any> }>,
 );
@@ -89,15 +101,10 @@ const RideRechargePaymentsPage = lazy(
       default: React.ComponentType<any>;
     }>,
 );
+const MainWalletPage = lazy(() => import("../pages/MainWallet/MainWalletPage"));
 const RideWalletSettingsPage = lazy(
   () =>
     import("../pages/RideWallet/RideWalletSettingsPage") as Promise<{
-      default: React.ComponentType<any>;
-    }>,
-);
-const SubscriptionListdata = lazy(
-  () =>
-    import("../pages/RechargePlans/SubscriptionListdata") as Promise<{
       default: React.ComponentType<any>;
     }>,
 );
@@ -133,7 +140,7 @@ export type TopLevelGroup = "dashboard" | "users_drivers" | "trips" | "plans" | 
 
 export const TOP_LEVEL_GROUPS: { key: TopLevelGroup; label: string; defaultPath: string }[] = [
   { key: "dashboard", label: "Dashboard", defaultPath: "/" },
-  { key: "users_drivers", label: "Riders/Drivers", defaultPath: "/customers" },
+  { key: "users_drivers", label: "Riders & Drivers", defaultPath: "/customers" },
   { key: "trips", label: "Trips", defaultPath: "/TripDetails" },
   { key: "plans", label: "Plans & Coupons", defaultPath: "/PricingAndFareRules" },
   { key: "support", label: "Support", defaultPath: "/support-tickets" },
@@ -175,26 +182,26 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
         </ModuleProtectedRoute>
       ),
     },
-    menu: { label: <Link to="/">Dashboard</Link>, key: "/", icon: <HomeOutlined /> },
+    menu: { label: <Link to="/">Dashboard</Link>, key: "/", icon: <LayoutDashboard size={16} strokeWidth={1.9} /> },
   },
   /*
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
     route: { path: "earnings", element: protect("dashboard", <Earnings />) },
-    menu: { label: <Link to="/earnings">Earnings</Link>, key: "/earnings", icon: <DollarOutlined /> },
+    menu: { label: <Link to="/earnings">Earnings</Link>, key: "/earnings", icon: <TrendingUp size={16} strokeWidth={1.9} /> },
   },
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
     route: { path: "wallet", element: protect("dashboard", <Wallet />) },
-    menu: { label: <Link to="/wallet">Wallet</Link>, key: "/wallet", icon: <MdOutlineAccountBalanceWallet /> },
+    menu: { label: <Link to="/wallet">Wallet</Link>, key: "/wallet", icon: <Wallet size={16} strokeWidth={1.9} /> },
   },
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
     route: { path: "subscription-dashboard", element: protect("dashboard", <SubscriptionDashboard />) },
-    menu: { label: <Link to="/subscription-dashboard">Subscription Dashboard</Link>, key: "/subscription-dashboard", icon: <TableOutlined /> },
+    menu: { label: <Link to="/subscription-dashboard">Subscriptions</Link>, key: "/subscription-dashboard", icon: <Layers size={16} strokeWidth={1.9} /> },
   },
   */
   {
@@ -218,7 +225,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "users_drivers",
     rbacModule: "customers",
     route: { path: "customers", element: protect("customers", <Customers />) },
-    menu: { label: <Link to="/customers">Riders</Link>, key: "/customers", icon: <UserOutlined /> },
+    menu: { label: <Link to="/customers">Riders</Link>, key: "/customers", icon: <Users size={16} strokeWidth={1.9} /> },
   },
   {
     topGroup: "users_drivers",
@@ -241,9 +248,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       children: [{ path: "pricing/:id?", element: protect("pricing", <DriverPricing />) }],
     },
     menu: {
-      label: <Link to="/PricingAndFareRules">Pricing And Fare Rules</Link>,
+      label: <Link to="/PricingAndFareRules">Pricing & fare rules</Link>,
       key: "/PricingAndFareRules",
-      icon: <DollarOutlined />,
+      icon: <Tags size={16} strokeWidth={1.9} />,
     },
   },
   {
@@ -257,16 +264,16 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "users_drivers",
     rbacModule: "drivers",
     route: { path: "drivers", element: protect("drivers", <Drivers />) },
-    menu: { label: <Link to="/drivers">Drivers</Link>, key: "/drivers", icon: <PiSteeringWheel /> },
+    menu: { label: <Link to="/drivers">Drivers</Link>, key: "/drivers", icon: <CarFront size={16} strokeWidth={1.9} /> },
   },
   {
     topGroup: "users_drivers",
     rbacModule: "drivers",
     route: { path: "driver-applications", element: protect("drivers", <DriverApplications />) },
     menu: {
-      label: <Link to="/driver-applications">Driver Applications</Link>,
+      label: <Link to="/driver-applications">Applications</Link>,
       key: "/driver-applications",
-      icon: <CheckCircleOutlined />,
+      icon: <FileCheck2 size={16} strokeWidth={1.9} />,
     },
   },
   {
@@ -274,9 +281,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "drivers",
     route: { path: "driving-tests", element: protect("drivers", <DrivingTestManagement />) },
     menu: {
-      label: <Link to="/driving-tests">Driving Assessments</Link>,
+      label: <Link to="/driving-tests">Driving tests</Link>,
       key: "/driving-tests",
-      icon: <VideoCameraOutlined />,
+      icon: <Gauge size={16} strokeWidth={1.9} />,
     },
   },
   {
@@ -289,7 +296,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     menu: {
       label: <Link to="/driver-applications?view=video_kyc">Video KYC</Link>,
       key: "/driver-video-kyc",
-      icon: <VideoCameraOutlined />,
+      icon: <Video size={16} strokeWidth={1.9} />,
     },
   },
   {
@@ -297,9 +304,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "drivers",
     route: { path: "driver-offline-onboarding", element: protect("drivers", <DriverOfflineOnboarding />) },
     menu: {
-      label: <Link to="/driver-offline-onboarding">Offline Onboarding</Link>,
+      label: <Link to="/driver-offline-onboarding">Offline onboarding</Link>,
       key: "/driver-offline-onboarding",
-      icon: <UserOutlined />,
+      icon: <UserPlus size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -312,9 +319,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       element: protect("drivers_outreach", <DriverReconciliation />),
     },
     menu: {
-      label: <Link to="/driver-reconciliation">Driver Outreach</Link>,
+      label: <Link to="/driver-reconciliation">Driver outreach</Link>,
       key: "/driver-reconciliation",
-      icon: <TableOutlined />,
+      icon: <PhoneOutgoing size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -323,7 +330,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "dashboard",
     rbacModule: "admins",
     route: { path: "admins", element: protect("admins", <Admins />) },
-    menu: { label: <Link to="/admins">Admins</Link>, key: "/admins", icon: <RiAdminLine /> },
+    menu: { label: <Link to="/admins">Admins</Link>, key: "/admins", icon: <ShieldUser size={16} strokeWidth={1.9} /> },
   },
 
   // Trip Details
@@ -331,7 +338,15 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "trips",
     rbacModule: "trips",
     route: { path: "TripDetails", element: protect("trips", <TripDetails />) },
-    menu: { label: <Link to="/TripDetails">Trip Details</Link>, key: "/TripDetails", icon: <IoCarOutline /> },
+    menu: { label: <Link to="/TripDetails">All trips</Link>, key: "/TripDetails", icon: <Route size={16} strokeWidth={1.9} /> },
+  },
+
+  // Live driver map (data needs drivers.read on the backend)
+  {
+    topGroup: "trips",
+    rbacModule: "drivers",
+    route: { path: "live-tracking", element: protect("drivers", <LiveTracking />) },
+    menu: { label: <Link to="/live-tracking">Live map</Link>, key: "/live-tracking", icon: <MapPinned size={16} strokeWidth={1.9} /> },
   },
 
   // Trip Transactions
@@ -340,9 +355,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "trip_transaction",
     route: { path: "trip-transactions", element: protect("trip_transaction", <TripTransactions />) },
     menu: {
-      label: <Link to="/trip-transactions">Trip Transactions</Link>,
+      label: <Link to="/trip-transactions">Transactions</Link>,
       key: "/trip-transactions",
-      icon: <EnvironmentOutlined />,
+      icon: <ReceiptText size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -352,9 +367,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "trips",
     route: { path: "trip-verifications", element: protect("trips", <TripVerifications />) },
     menu: {
-      label: <Link to="/trip-verifications">Trip Verifications</Link>,
+      label: <Link to="/trip-verifications">Verifications</Link>,
       key: "/trip-verifications",
-      icon: <CheckCircleOutlined />,
+      icon: <ShieldCheck size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -364,13 +379,13 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "deductions",
     route: { path: "Deductions", element: protect("deductions", <Deductions />) },
     menu: {
-      label: <Link to="/Deductions">Deduction Management</Link>,
+      label: <Link to="/Deductions">Deductions</Link>,
       key: "/Deductions",
-      icon: <MdOutlineMoneyOff />,
+      icon: <MinusCircle size={16} strokeWidth={1.9} />,
     },
   },
 
-  // Ride Wallet & Recharge Plans (nested layout + submenu)
+  // 1. Recharge plans: what drivers buy (10x ride-wallet plans, offers, their payments)
   {
     topGroup: "plans",
     rbacModule: "recharge",
@@ -379,80 +394,92 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       element: protect("recharge", <RechargeLayout />),
       children: [
         { index: true, element: <Navigate to="manage" replace /> },
-        {
-          path: "manage",
-          element: (
+        { path: "manage", element: (
             <Suspense fallback={<RouteLoadingFallback />}>
               <RideRechargePlansPage />
             </Suspense>
-          ),
-        },
-        {
-          path: "wallets",
-          element: (
-            <Suspense fallback={<RouteLoadingFallback />}>
-              <DriverRideWalletsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: "transactions",
-          element: (
-            <Suspense fallback={<RouteLoadingFallback />}>
-              <RideWalletTransactionsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: "payments",
-          element: (
-            <Suspense fallback={<RouteLoadingFallback />}>
-              <RideRechargePaymentsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: "settings",
-          element: (
-            <Suspense fallback={<RouteLoadingFallback />}>
-              <RideWalletSettingsPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: "offers",
-          element: (
+          ) },
+        { path: "offers", element: (
             <Suspense fallback={<RouteLoadingFallback />}>
               <SubscriptionOffers />
             </Suspense>
-          ),
-        },
-        {
-          path: "subscriptions",
-          element: (
+          ) },
+        { path: "payments", element: (
             <Suspense fallback={<RouteLoadingFallback />}>
-              <SubscriptionListdata />
+              <RideRechargePaymentsPage />
             </Suspense>
-          ),
-        },
+          ) },
+        // The old subscriptions list was removed; old links land on Plans.
+        { path: "subscriptions", element: <Navigate to="/recharge-plans/manage" replace /> },
+        // Moved to the Ride wallet section; old links keep working.
+        { path: "wallets", element: <Navigate to="/ride-wallet/wallets" replace /> },
+        { path: "transactions", element: <Navigate to="/ride-wallet/transactions" replace /> },
+        { path: "settings", element: <Navigate to="/ride-wallet/settings" replace /> },
       ],
     },
     menu: {
-      label: "Ride Wallet & Plans",
+      label: "Recharge plans",
       key: "/recharge-plans",
-      icon: <MdOutlineAccountBalanceWallet />,
+      icon: <ReceiptText size={16} strokeWidth={1.9} />,
       children: [
-        { label: <Link to="/recharge-plans/manage">Recharge Plans (10x)</Link>, key: "/recharge-plans/manage" },
-        { label: <Link to="/recharge-plans/wallets">Driver Ride Wallets</Link>, key: "/recharge-plans/wallets" },
-        { label: <Link to="/recharge-plans/transactions">Wallet Ledger</Link>, key: "/recharge-plans/transactions" },
-        { label: <Link to="/recharge-plans/payments">Recharge Payments</Link>, key: "/recharge-plans/payments" },
-        { label: <Link to="/recharge-plans/settings">Wallet &amp; Rules Config</Link>, key: "/recharge-plans/settings" },
+        { label: <Link to="/recharge-plans/manage">Plans</Link>, key: "/recharge-plans/manage" },
         { label: <Link to="/recharge-plans/offers">Offers</Link>, key: "/recharge-plans/offers" },
-        {
-          label: <Link to="/recharge-plans/subscriptions">Legacy Subscriptions</Link>,
-          key: "/recharge-plans/subscriptions",
-        },
+        { label: <Link to="/recharge-plans/payments">Recharge payments</Link>, key: "/recharge-plans/payments" },
       ],
+    },
+  },
+
+  // 2. Ride wallet: the 10x ride-value wallet (balances, ledger, deduction rules)
+  {
+    topGroup: "plans",
+    rbacModule: "recharge",
+    route: {
+      path: "ride-wallet",
+      element: protect("recharge", <RechargeLayout />),
+      children: [
+        { index: true, element: <Navigate to="wallets" replace /> },
+        { path: "wallets", element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <DriverRideWalletsPage />
+            </Suspense>
+          ) },
+        { path: "transactions", element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <RideWalletTransactionsPage />
+            </Suspense>
+          ) },
+        { path: "settings", element: (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <RideWalletSettingsPage />
+            </Suspense>
+          ) },
+      ],
+    },
+    menu: {
+      label: "Ride wallet",
+      key: "/ride-wallet",
+      icon: <WalletCards size={16} strokeWidth={1.9} />,
+      children: [
+        { label: <Link to="/ride-wallet/wallets">Driver ride wallets</Link>, key: "/ride-wallet/wallets" },
+        { label: <Link to="/ride-wallet/transactions">Ride wallet ledger</Link>, key: "/ride-wallet/transactions" },
+        { label: <Link to="/ride-wallet/settings">Wallet rules</Link>, key: "/ride-wallet/settings" },
+      ],
+    },
+  },
+
+  // 3. Main wallet: the drivers' cash wallet (separate from the ride wallet)
+  {
+    topGroup: "plans",
+    rbacModule: "recharge",
+    route: { path: "main-wallet", element: protect("recharge", (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <MainWalletPage />
+            </Suspense>
+          )) },
+    menu: {
+      label: <Link to="/main-wallet">Main wallet</Link>,
+      key: "/main-wallet",
+      icon: <Wallet size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -461,7 +488,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "plans",
     rbacModule: "taxes",
     route: { path: "taxes", element: protect("taxes", <Tax />) },
-    menu: { label: <Link to="/taxes">Tax Management</Link>, key: "/taxes", icon: <DollarOutlined /> },
+    menu: { label: <Link to="/taxes">Taxes</Link>, key: "/taxes", icon: <Percent size={16} strokeWidth={1.9} /> },
   },
 
   // Coupons (read access on any of these modules)
@@ -472,7 +499,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       path: "coupons",
       element: protect(["coupons", "promos", "user_referrals", "driver_referrals"], <Coupons />),
     },
-    menu: { label: <Link to="/coupons">Coupons</Link>, key: "/coupons", icon: <DollarOutlined /> },
+    menu: { label: <Link to="/coupons">Coupons</Link>, key: "/coupons", icon: <TicketPercent size={16} strokeWidth={1.9} /> },
   },
 
   // Notifications
@@ -483,7 +510,7 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     menu: {
       label: <Link to="/notifications">Notifications</Link>,
       key: "/notifications",
-      icon: <BellOutlined />,
+      icon: <Bell size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -493,9 +520,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "support_tickets",
     route: { path: "support-tickets", element: protect("support_tickets", <SupportTickets />) },
     menu: {
-      label: <Link to="/support-tickets">Support Tickets</Link>,
+      label: <Link to="/support-tickets">Tickets</Link>,
       key: "/support-tickets",
-      icon: <RiQuestionLine />,
+      icon: <LifeBuoy size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -505,9 +532,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "dashboard",
     route: { path: "sos-handle", element: protect("dashboard", <SosHandle />) },
     menu: {
-      label: <Link to="/sos-handle">Active SOS Alerts</Link>,
+      label: <Link to="/sos-handle">SOS alerts</Link>,
       key: "/sos-handle",
-      icon: <BellOutlined />,
+      icon: <Siren size={16} strokeWidth={1.9} />,
     },
   },
   // SOS History
@@ -523,9 +550,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "support_tickets",
     route: { path: "support-analytics", element: protect("support_tickets", <SupportAnalytics />) },
     menu: {
-      label: <Link to="/support-analytics">Support Analytics</Link>,
+      label: <Link to="/support-analytics">Analytics</Link>,
       key: "/support-analytics",
-      icon: <RiQuestionLine />,
+      icon: <ChartColumn size={16} strokeWidth={1.9} />,
     },
   },
 
@@ -535,9 +562,9 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "enquiries",
     route: { path: "customer-enquiries", element: protect("enquiries", <CustomerEnquiries />) },
     menu: {
-      label: <Link to="/customer-enquiries">Customer Enquiries</Link>,
+      label: <Link to="/customer-enquiries">Enquiries</Link>,
       key: "/customer-enquiries",
-      icon: <AiOutlineMail />,
+      icon: <Mail size={16} strokeWidth={1.9} />,
     },
   },
 ];

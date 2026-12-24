@@ -1,31 +1,29 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { Modal, Button, Input, InputNumber, Spin, message, Tooltip } from "antd";
 import {
-  Modal,
-  Button,
-  Tag,
-  Radio,
-  Input,
-  InputNumber,
-  Spin,
-  message,
-  Card,
-  Progress,
-  Divider,
-  Alert,
-} from "antd";
-import {
-  PlayCircleOutlined,
-  PauseCircleOutlined,
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-  ReloadOutlined,
-  VideoCameraOutlined,
-  SoundOutlined,
-  AudioMutedOutlined,
-  WarningOutlined,
-  EditOutlined,
-} from "@ant-design/icons";
+  AlertTriangle,
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  Pause,
+  PenLine,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
+  XCircle,
+} from "lucide-react";
 import axiosIns from "../../api/axios";
+import {
+  parseScoreBreakdown,
+  parseInfractions,
+  getRelativeEventSeconds,
+} from "../../utils/drivingScore";
+import { Badge, type Tone } from "../ui";
 
 const { TextArea } = Input;
 
@@ -46,23 +44,6 @@ interface RecordingItem {
   available?: boolean;
   error?: string;
   playbackUrl?: string | null;
-}
-
-interface ScoreBreakdown {
-  braking: number;
-  acceleration: number;
-  turning: number;
-  speed: number;
-  route: number;
-  parking: number;
-  signal: number;
-}
-
-interface InfractionsCount {
-  harshBrakes: number;
-  rapidAccels: number;
-  overspeeds: number;
-  signalViolations: number;
 }
 
 interface FlaggedEvent {
@@ -101,26 +82,67 @@ interface SessionReportData {
   attempt_number?: number | null;
   is_retest?: boolean;
   simultaneous_camera_supported?: boolean;
-  score_breakdown?: Partial<ScoreBreakdown> | string | null;
-  infractions_count?: Partial<InfractionsCount> | string | null;
+  score_breakdown?: Record<string, unknown> | string | null;
+  infractions_count?: Record<string, unknown> | string | null;
 }
 
-const getStatusBadgeProps = (
-  rawDecision?: string | null
-): { color: string; label: string } => {
+const getStatusBadgeProps = (rawDecision?: string | null): { tone: Tone; label: string } => {
   switch (rawDecision) {
     case "APPROVED":
-      return { color: "success", label: "Approved" };
+      return { tone: "green", label: "Approved" };
     case "RETEST_REQUESTED":
-      return { color: "warning", label: "Retest Requested" };
+      return { tone: "amber", label: "Retest requested" };
     case "REJECTED":
-      return { color: "error", label: "Rejected" };
+      return { tone: "red", label: "Rejected" };
     case "PENDING":
     case "PENDING_REVIEW":
     default:
-      return { color: "processing", label: "Pending Verification" };
+      return { tone: "sky", label: "Awaiting review" };
   }
 };
+
+const scoreTone = (score: number) =>
+  score >= 80
+    ? { text: "text-emerald-600 dark:text-emerald-400", bar: "bg-emerald-500" }
+    : score >= 60
+      ? { text: "text-amber-600 dark:text-amber-400", bar: "bg-amber-500" }
+      : { text: "text-rose-600 dark:text-rose-400", bar: "bg-rose-500" };
+
+const SEVERE_EVENT = /BRAKE|SIGNAL|OUT_OF_GROUND|MOCK_GPS/;
+
+const DECISION_OPTIONS: {
+  value: ReviewDecision;
+  label: string;
+  hint: string;
+  icon: React.ReactNode;
+  active: string;
+  templates: string[];
+}[] = [
+  {
+    value: "APPROVED",
+    label: "Approve",
+    hint: "Driver passes",
+    icon: <CheckCircle2 size={16} />,
+    active: "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/60",
+    templates: ["Smooth, controlled drive with no major infractions.", "Minor issues only; safe overall."],
+  },
+  {
+    value: "RETEST_REQUESTED",
+    label: "Retest",
+    hint: "Try again",
+    icon: <RotateCcw size={16} />,
+    active: "border-amber-500 bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/60",
+    templates: ["Too many harsh braking events.", "Recording incomplete or camera blocked.", "Reverse parking needs practice."],
+  },
+  {
+    value: "REJECTED",
+    label: "Reject",
+    hint: "Not eligible",
+    icon: <XCircle size={16} />,
+    active: "border-rose-500 bg-rose-50 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/60",
+    templates: ["Unsafe driving observed.", "Signal / stop-line violations.", "Mock GPS or tampering detected."],
+  },
+];
 
 const formatDateTime = (iso?: string | null): string => {
   if (!iso) return "—";
@@ -207,8 +229,21 @@ export const DrivingTestReviewModal: React.FC<DrivingTestReviewModalProps> = ({
         setScrubberData(res.data.scrubber?.telemetry || []);
         setFlaggedEvents(res.data.scrubber?.flaggedEvents || []);
 
-        if (session.total_duration_seconds) {
+        if (session.total_duration_seconds && session.total_duration_seconds > 0) {
           setTotalDurationSec(session.total_duration_seconds);
+        } else {
+          const rearMs = (res.data.media?.rearVideos || []).reduce(
+            (sum: number, v: RecordingItem) => sum + (v.durationMs || 0),
+            0
+          );
+          const frontMs = (res.data.media?.frontVideos || []).reduce(
+            (sum: number, v: RecordingItem) => sum + (v.durationMs || 0),
+            0
+          );
+          const fallbackSec = Math.round(Math.max(rearMs, frontMs) / 1000);
+          if (fallbackSec > 0) {
+            setTotalDurationSec(fallbackSec);
+          }
         }
 
         const effectiveScore = session.score_override ?? session.drive_score;
@@ -355,7 +390,11 @@ export const DrivingTestReviewModal: React.FC<DrivingTestReviewModalProps> = ({
       else setFrontResolution(label);
     }
 
-    if (source === primaryDriver || totalDurationSec === 0 || totalDurationSec === 900) {
+    const activeList = source === "rear" ? playableRearVideos : playableFrontVideos;
+    if (
+      activeList.length <= 1 &&
+      (source === primaryDriver || totalDurationSec === 0 || !sessionData?.total_duration_seconds)
+    ) {
       const dur = el.duration;
       if (dur && !isNaN(dur) && isFinite(dur) && dur > 0) {
         setTotalDurationSec(dur);
@@ -415,46 +454,15 @@ export const DrivingTestReviewModal: React.FC<DrivingTestReviewModalProps> = ({
     return `• ${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const rawBreakdown = (() => {
-    if (!sessionData?.score_breakdown) return null;
-    if (typeof sessionData.score_breakdown === "string") {
-      try {
-        return JSON.parse(sessionData.score_breakdown) as Partial<ScoreBreakdown>;
-      } catch {
-        return null;
-      }
-    }
-    return sessionData.score_breakdown;
-  })();
+  const parsedBreakdown = useMemo(
+    () => parseScoreBreakdown(sessionData?.score_breakdown, sessionData?.drive_score),
+    [sessionData?.score_breakdown, sessionData?.drive_score]
+  );
 
-  const scoreBreakdown: ScoreBreakdown = {
-    braking: rawBreakdown?.braking ?? 0,
-    acceleration: rawBreakdown?.acceleration ?? 0,
-    turning: rawBreakdown?.turning ?? 0,
-    speed: rawBreakdown?.speed ?? 0,
-    route: rawBreakdown?.route ?? 0,
-    parking: rawBreakdown?.parking ?? 0,
-    signal: rawBreakdown?.signal ?? 0,
-  };
-
-  const rawInfractions = (() => {
-    if (!sessionData?.infractions_count) return null;
-    if (typeof sessionData.infractions_count === "string") {
-      try {
-        return JSON.parse(sessionData.infractions_count) as Partial<InfractionsCount>;
-      } catch {
-        return null;
-      }
-    }
-    return sessionData.infractions_count;
-  })();
-
-  const infractions: InfractionsCount = {
-    harshBrakes: rawInfractions?.harshBrakes ?? 0,
-    rapidAccels: rawInfractions?.rapidAccels ?? 0,
-    overspeeds: rawInfractions?.overspeeds ?? 0,
-    signalViolations: rawInfractions?.signalViolations ?? 0,
-  };
+  const infractions = useMemo(
+    () => parseInfractions(sessionData?.infractions_count, flaggedEvents),
+    [sessionData?.infractions_count, flaggedEvents]
+  );
 
   const rearMissingReason =
     mediaData?.rearVideos?.[0]?.error || "No Rear Camera recording uploaded for this session";
@@ -468,600 +476,579 @@ export const DrivingTestReviewModal: React.FC<DrivingTestReviewModalProps> = ({
   const statusBadge = getStatusBadgeProps(currentDecision);
   const existingRemarks = sessionData?.admin_notes || sessionData?.notes;
 
-  return (
-    <Modal
-      title={
-        <div className="flex items-center justify-between pr-8 flex-wrap gap-2">
-          <div className="flex items-center gap-2">
-            <VideoCameraOutlined className="text-blue-600 text-lg" />
-            <span className="font-semibold text-base">
-              Driving Assessment Review: Session #{sessionId?.substring(0, 8)}
-            </span>
-            {(sessionData?.is_retest || (sessionData?.attempt_number ?? 1) > 1) && (
-              <Tag color="purple" className="m-0">
-                {sessionData?.attempt_number ? `Retest #${sessionData.attempt_number}` : "Retest"}
-              </Tag>
-            )}
-          </div>
-          {sessionData?.drive_score != null && (
-            <Tag
-              color={
-                sessionData.drive_score >= 80
-                  ? "success"
-                  : sessionData.drive_score >= 60
-                    ? "warning"
-                    : "error"
-              }
-              className="text-sm px-3 py-1 font-bold m-0"
-            >
-              Auto Score: {sessionData.drive_score} / 100
-            </Tag>
-          )}
-        </div>
-      }
-      open={open}
-      onCancel={onClose}
-      width={1100}
-      footer={null}
-      destroyOnClose
-    >
-      {loading ? (
-        <div className="p-12 text-center">
-          <Spin size="large" />
-          <div className="mt-4 text-gray-500">Loading synchronized recordings & telemetry...</div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {/* TOP DRIVER & SESSION INFO */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 dark:bg-slate-800/60 p-3 rounded-lg border border-gray-200 dark:border-slate-700 text-xs">
-            <div>
-              <span className="text-gray-500 dark:text-slate-400 block">Driver Name</span>
-              <span className="font-medium text-gray-900 dark:text-slate-100">
-                {[sessionData?.first_name, sessionData?.last_name].filter(Boolean).join(" ") ||
-                  "Driver"}
-              </span>
-            </div>
-            <div>
-              <span className="text-gray-500 dark:text-slate-400 block">Contact Phone</span>
-              <span className="font-medium text-gray-900 dark:text-slate-100">
-                {sessionData?.phone_number || "—"}
-              </span>
-            </div>
-            <div>
-              <span className="text-gray-500 dark:text-slate-400 block">Hardware Concurrency</span>
-              <span className="font-medium text-gray-900 dark:text-slate-100">
-                {sessionData?.simultaneous_camera_supported ? (
-                  <Tag color="green">Hardware Dual Cam</Tag>
-                ) : (
-                  <Tag color="orange">Single Cam Mode</Tag>
-                )}
-              </span>
-            </div>
-            <div>
-              <span className="text-gray-500 dark:text-slate-400 block">Current Status</span>
-              <Tag color={statusBadge.color} className="mt-0.5 font-medium">
-                {statusBadge.label}
-              </Tag>
-            </div>
-          </div>
+  const driverName = [sessionData?.first_name, sessionData?.last_name].filter(Boolean).join(" ") || "Driver";
+  const autoScore = sessionData?.drive_score;
+  const finalScore = sessionData?.score_override ?? sessionData?.drive_score;
+  const canPlay = hasPlayableRear || hasPlayableFront;
+  const showForm = isPending || isEditingDecision;
 
-          {/* DUAL SYNCHRONIZED VIDEO PLAYERS */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* REAR CAMERA (ROAD VIEW) */}
-            <div className="bg-black rounded-lg overflow-hidden border border-gray-300 dark:border-slate-700">
-              <div className="bg-gray-800 text-white text-xs px-3 py-1.5 flex justify-between items-center">
-                <span className="font-semibold flex items-center gap-1.5">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      hasPlayableRear ? "bg-red-500 animate-pulse" : "bg-gray-500"
-                    }`}
-                  ></span>
-                  REAR CAMERA (Road View)
-                </span>
-                <span className="text-gray-400">
-                  {rearResolution}{" "}
-                  {formatBytes(activeRearVideo?.actualFileSizeBytes || activeRearVideo?.fileSizeBytes)}
-                </span>
-              </div>
-              <div
-                className="aspect-video bg-neutral-900 flex items-center justify-center relative cursor-pointer group"
-                onClick={hasPlayableRear ? togglePlayPause : undefined}
-              >
-                {activeRearUrl && !rearVideoError ? (
-                  <>
-                    <video
-                      key={activeRearUrl}
-                      ref={rearVideoRef}
-                      className="w-full h-full object-contain bg-black"
-                      src={activeRearUrl}
-                      preload="metadata"
-                      onTimeUpdate={() => handleTimeUpdate("rear")}
-                      onEnded={() => handleCameraEnded("rear")}
-                      onLoadedMetadata={(e) => handleMetadataLoaded("rear", e.currentTarget)}
-                      onError={() => {
-                        setRearVideoError("Unable to stream recorded rear video from storage.");
-                        setIsPlaying(false);
-                      }}
-                      muted={isMuted}
-                      playsInline
-                    />
-                    {!isPlaying && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/35 group-hover:bg-black/15 transition-all pointer-events-none">
-                        <PlayCircleOutlined className="text-5xl text-white/90 drop-shadow-lg" />
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="p-6 text-center text-gray-400 flex flex-col items-center gap-2">
-                    <WarningOutlined className="text-2xl text-amber-400" />
-                    <span className="text-xs">{rearVideoError || rearMissingReason}</span>
-                    {activeRearUrl && (
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          setRearVideoError(null);
-                          fetchSessionReport();
-                        }}
-                      >
-                        Reload Video
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
-              {playableRearVideos.length > 1 && (
-                <div className="bg-gray-900 px-3 py-1 flex items-center gap-1.5 flex-wrap border-t border-gray-800">
-                  <span className="text-[11px] text-gray-400">Segments:</span>
-                  {playableRearVideos.map((_, idx) => (
-                    <Tag
-                      key={idx}
-                      color={rearSegmentIdx === idx ? "blue" : "default"}
-                      className="cursor-pointer m-0 text-[11px]"
-                      onClick={() => setRearSegmentIdx(idx)}
-                    >
-                      Part {idx + 1}
-                    </Tag>
-                  ))}
-                </div>
-              )}
-            </div>
+  const eventMarks = flaggedEvents.map((ev, i) => {
+    const relSec = getRelativeEventSeconds(ev.timestamp, sessionData?.started_at, scrubberData[0]?.timestamp, totalDurationSec, i);
+    const name = String(ev.event || "");
+    return { relSec, name, label: name.replace(/_/g, " ").toLowerCase(), severe: SEVERE_EVENT.test(name), speed: ev.speedKmh };
+  });
 
-            {/* FRONT CAMERA (CABIN VIEW) */}
-            <div className="bg-black rounded-lg overflow-hidden border border-gray-300 dark:border-slate-700">
-              <div className="bg-gray-800 text-white text-xs px-3 py-1.5 flex justify-between items-center">
-                <span className="font-semibold flex items-center gap-1.5">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      hasPlayableFront ? "bg-red-500 animate-pulse" : "bg-gray-500"
-                    }`}
-                  ></span>
-                  FRONT CAMERA (Driver Cabin)
-                </span>
-                <span className="text-gray-400">
-                  {frontResolution}{" "}
-                  {formatBytes(activeFrontVideo?.actualFileSizeBytes || activeFrontVideo?.fileSizeBytes)}
-                </span>
-              </div>
-              <div
-                className="aspect-video bg-neutral-900 flex items-center justify-center relative cursor-pointer group"
-                onClick={hasPlayableFront ? togglePlayPause : undefined}
-              >
-                {activeFrontUrl && !frontVideoError ? (
-                  <>
-                    <video
-                      key={activeFrontUrl}
-                      ref={frontVideoRef}
-                      className="w-full h-full object-contain bg-black"
-                      src={activeFrontUrl}
-                      preload="metadata"
-                      onTimeUpdate={() => handleTimeUpdate("front")}
-                      onEnded={() => handleCameraEnded("front")}
-                      onLoadedMetadata={(e) => handleMetadataLoaded("front", e.currentTarget)}
-                      onError={() => {
-                        setFrontVideoError("Unable to stream recorded cabin video from storage.");
-                      }}
-                      muted={isMuted}
-                      playsInline
-                    />
-                    {!isPlaying && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/35 group-hover:bg-black/15 transition-all pointer-events-none">
-                        <PlayCircleOutlined className="text-5xl text-white/90 drop-shadow-lg" />
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <div className="p-6 text-center text-gray-400 flex flex-col items-center gap-2">
-                    <WarningOutlined className="text-2xl text-amber-400" />
-                    <span className="text-xs">{frontVideoError || frontMissingReason}</span>
-                    {activeFrontUrl && (
-                      <Button
-                        size="small"
-                        onClick={() => {
-                          setFrontVideoError(null);
-                          fetchSessionReport();
-                        }}
-                      >
-                        Reload Video
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </div>
-              {playableFrontVideos.length > 1 && (
-                <div className="bg-gray-900 px-3 py-1 flex items-center gap-1.5 flex-wrap border-t border-gray-800">
-                  <span className="text-[11px] text-gray-400">Segments:</span>
-                  {playableFrontVideos.map((_, idx) => (
-                    <Tag
-                      key={idx}
-                      color={frontSegmentIdx === idx ? "blue" : "default"}
-                      className="cursor-pointer m-0 text-[11px]"
-                      onClick={() => setFrontSegmentIdx(idx)}
-                    >
-                      Part {idx + 1}
-                    </Tag>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+  const infractionRows = [
+    { label: "Harsh braking", count: infractions.harshBrakes, severe: true, always: true },
+    { label: "Over-speeding", count: infractions.overspeeds, severe: false, always: true },
+    { label: "Rapid acceleration", count: infractions.rapidAccels, severe: false, always: true },
+    { label: "Stop-line breach", count: infractions.signalViolations, severe: true, always: true },
+    { label: "Sharp turns", count: infractions.sharpTurns, severe: false, always: false },
+    { label: "Left the ground", count: infractions.outOfGround, severe: true, always: false },
+    { label: "Phone mount moved", count: infractions.mountMoved, severe: false, always: false },
+    { label: "Mock GPS", count: infractions.mockGps, severe: true, always: false },
+  ].filter((r) => r.always || r.count > 0);
+  const totalInfractions = infractionRows.reduce((n, r) => n + (r.count || 0), 0);
 
-          {/* SYNCHRONIZED SCRUBBER TIMELINE */}
-          <div className="bg-gray-900 text-white p-3 rounded-lg space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                <Button
-                  type="text"
-                  disabled={!hasPlayableRear && !hasPlayableFront}
-                  icon={
-                    isPlaying ? (
-                      <PauseCircleOutlined className="text-2xl text-blue-400" />
-                    ) : (
-                      <PlayCircleOutlined className="text-2xl text-blue-400" />
-                    )
+  const seekBy = (delta: number) => handleSeek(Math.min(Math.max(currentTimeSec + delta, 0), Math.max(totalDurationSec, 0)));
+
+  // Keyboard: Space play/pause, ←/→ seek 5s, M mute — ignored while typing.
+  useEffect(() => {
+    if (!open || loading) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === " ") {
+        e.preventDefault();
+        togglePlayPause();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        seekBy(5);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        seekBy(-5);
+      } else if (e.key.toLowerCase() === "m") setIsMuted((m) => !m);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const renderCamera = (camera: "rear" | "front") => {
+    const isRear = camera === "rear";
+    const url = isRear ? activeRearUrl : activeFrontUrl;
+    const error = isRear ? rearVideoError : frontVideoError;
+    const playable = isRear ? hasPlayableRear : hasPlayableFront;
+    const list = isRear ? playableRearVideos : playableFrontVideos;
+    const segIdx = isRear ? rearSegmentIdx : frontSegmentIdx;
+    const setSeg = isRear ? setRearSegmentIdx : setFrontSegmentIdx;
+    const active = isRear ? activeRearVideo : activeFrontVideo;
+    const resolution = isRear ? rearResolution : frontResolution;
+    return (
+      <figure className="m-0 rounded-lg overflow-hidden bg-black border border-gray-200 dark:border-gray-800 flex flex-col">
+        <figcaption className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-gray-900 text-[11px] text-gray-300">
+          <span className="flex items-center gap-1.5 font-medium text-white">
+            <span className={`w-1.5 h-1.5 rounded-full ${playable ? "bg-rose-500" : "bg-gray-500"}`} aria-hidden />
+            {isRear ? "Road view" : "Cabin view"}
+          </span>
+          <span className="text-gray-400 tabular-nums">
+            {/x/.test(resolution) ? resolution : ""} {formatBytes(active?.actualFileSizeBytes || active?.fileSizeBytes)}
+          </span>
+        </figcaption>
+        <div
+          className="aspect-video relative flex items-center justify-center bg-neutral-950 group"
+          onClick={playable ? togglePlayPause : undefined}
+          role={playable ? "button" : undefined}
+          aria-label={playable ? (isPlaying ? "Pause both cameras" : "Play both cameras") : undefined}
+        >
+          {url && !error ? (
+            <>
+              <video
+                key={url}
+                ref={isRear ? rearVideoRef : frontVideoRef}
+                className="w-full h-full object-contain bg-black cursor-pointer"
+                src={url}
+                preload="metadata"
+                onTimeUpdate={() => handleTimeUpdate(camera)}
+                onEnded={() => handleCameraEnded(camera)}
+                onLoadedMetadata={(e) => handleMetadataLoaded(camera, e.currentTarget)}
+                onError={() => {
+                  if (isRear) {
+                    setRearVideoError("Unable to stream recorded rear video from storage.");
+                    setIsPlaying(false);
+                  } else {
+                    setFrontVideoError("Unable to stream recorded cabin video from storage.");
                   }
-                  onClick={togglePlayPause}
-                  className="p-0 hover:bg-transparent"
-                />
-                <Button
-                  type="text"
-                  icon={
-                    isMuted ? (
-                      <AudioMutedOutlined className="text-base text-gray-400" />
-                    ) : (
-                      <SoundOutlined className="text-base text-blue-400" />
-                    )
-                  }
-                  onClick={() => setIsMuted((m) => !m)}
-                  title={isMuted ? "Unmute Video" : "Mute Video"}
-                  className="p-0 hover:bg-transparent"
-                />
-                <span className="font-mono text-sm">
-                  {formatSeconds(currentTimeSec)} / {formatSeconds(totalDurationSec)}
+                }}
+                muted={isMuted}
+                playsInline
+              />
+              {!isPlaying && (
+                <span className="absolute inset-0 flex items-center justify-center bg-black/30 group-hover:bg-black/15 transition-colors pointer-events-none">
+                  <span className="w-12 h-12 rounded-full bg-white/90 text-gray-900 flex items-center justify-center shadow-lg">
+                    <Play size={20} className="ml-0.5" fill="currentColor" />
+                  </span>
                 </span>
-                {scrubberData.length > 0 && (
-                  <span className="text-xs text-gray-400">
-                    • {scrubberData.length} telemetry points
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-gray-400">Flagged Events:</span>
-                {flaggedEvents.length > 0 ? (
-                  flaggedEvents.map((ev, i) => {
-                    const startMs = sessionData?.started_at
-                      ? new Date(sessionData.started_at).getTime()
-                      : 0;
-                    const safeDur = Math.max(1, totalDurationSec);
-                    const relSec =
-                      startMs && ev.timestamp > startMs
-                        ? Math.min(safeDur, Math.floor((ev.timestamp - startMs) / 1000))
-                        : Math.min(safeDur, (i + 1) * 5);
-                    const isHarsh = ev.event?.includes("BRAKE") || ev.event?.includes("SIGNAL");
-                    return (
-                      <Tag
-                        key={i}
-                        color={isHarsh ? "error" : "warning"}
-                        className="cursor-pointer"
-                        onClick={() => handleSeek(relSec)}
-                      >
-                        {formatSeconds(relSec)} {ev.event?.replace(/_/g, " ")}{" "}
-                        {ev.speedKmh ? `(${Math.round(ev.speedKmh)} km/h)` : ""}
-                      </Tag>
-                    );
-                  })
-                ) : (
-                  <Tag color="success">✓ Zero Infractions Detected</Tag>
-                )}
-              </div>
-            </div>
-
-            {/* Slider bar */}
-            <input
-              type="range"
-              min={0}
-              max={Math.max(1, totalDurationSec)}
-              step={0.1}
-              value={Math.min(currentTimeSec, Math.max(1, totalDurationSec))}
-              disabled={!hasPlayableRear && !hasPlayableFront}
-              onChange={(e) => handleSeek(Number(e.target.value))}
-              className="w-full h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-blue-500"
-            />
-          </div>
-
-          {/* SCORE BREAKDOWN & SENSOR AUDIT */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Card
-              title="Score Breakdown (100 Max)"
-              size="small"
-              className="md:col-span-2"
-              extra={
-                !rawBreakdown ? (
-                  <span className="text-xs text-gray-400">Breakdown unavailable</span>
-                ) : null
-              }
-            >
-              <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Braking Control</span>
-                    <span className="font-semibold">{scoreBreakdown.braking} / 15</span>
-                  </div>
-                  <Progress
-                    percent={(scoreBreakdown.braking / 15) * 100}
-                    size="small"
-                    status={isPending ? "active" : "normal"}
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Acceleration Smoothness</span>
-                    <span className="font-semibold">{scoreBreakdown.acceleration} / 10</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.acceleration / 10) * 100} size="small" />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Turning & Lane Discipline</span>
-                    <span className="font-semibold">{scoreBreakdown.turning} / 15</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.turning / 15) * 100} size="small" />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Speed Limit Adherence</span>
-                    <span className="font-semibold">{scoreBreakdown.speed} / 15</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.speed / 15) * 100} size="small" />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Route & Waypoint Compliance</span>
-                    <span className="font-semibold">{scoreBreakdown.route} / 15</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.route / 15) * 100} size="small" />
-                </div>
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span>Reverse Parking Test</span>
-                    <span className="font-semibold">{scoreBreakdown.parking} / 15</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.parking / 15) * 100} size="small" />
-                </div>
-                <div className="col-span-2">
-                  <div className="flex justify-between mb-1">
-                    <span>Traffic Signal Stop Line Discipline</span>
-                    <span className="font-semibold">{scoreBreakdown.signal} / 15</span>
-                  </div>
-                  <Progress percent={(scoreBreakdown.signal / 15) * 100} size="small" />
-                </div>
-              </div>
-            </Card>
-
-            <Card title="Sensor Infractions Log" size="small">
-              <div className="space-y-2 text-xs">
-                <div className="flex justify-between items-center p-1.5 bg-red-50 dark:bg-red-950/30 rounded">
-                  <span className="text-red-700 dark:text-red-300 font-medium">
-                    Harsh Braking Events:
-                  </span>
-                  <Tag color="red">{infractions.harshBrakes}</Tag>
-                </div>
-                <div className="flex justify-between items-center p-1.5 bg-yellow-50 dark:bg-yellow-950/30 rounded">
-                  <span className="text-yellow-700 dark:text-yellow-300 font-medium">
-                    Speed Limit Violations:
-                  </span>
-                  <Tag color="gold">{infractions.overspeeds}</Tag>
-                </div>
-                <div className="flex justify-between items-center p-1.5 bg-orange-50 dark:bg-orange-950/30 rounded">
-                  <span className="text-orange-700 dark:text-orange-300 font-medium">
-                    Rapid Accelerations:
-                  </span>
-                  <Tag color="orange">{infractions.rapidAccels}</Tag>
-                </div>
-                <div className="flex justify-between items-center p-1.5 bg-green-50 dark:bg-green-950/30 rounded">
-                  <span className="text-green-700 dark:text-green-300 font-medium">
-                    Signal Stop Line Breaches:
-                  </span>
-                  <Tag color="green">{infractions.signalViolations}</Tag>
-                </div>
-              </div>
-            </Card>
-          </div>
-
-          <Divider className="my-2" />
-
-          {/* STATUS-AWARE AUDIT / DECISION SECTION */}
-          {!isPending && !isEditingDecision ? (
-            <div
-              className={`p-4 rounded-lg border ${
-                isApproved
-                  ? "bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800"
-                  : isRetestRequested
-                    ? "bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800"
-                    : "bg-red-50 dark:bg-red-950/20 border-red-200 dark:border-red-800"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-4 flex-wrap mb-3">
-                <div>
-                  <h4 className="font-semibold text-gray-900 dark:text-slate-100 text-sm m-0 flex items-center gap-2">
-                    <span>
-                      {isApproved
-                        ? "Approved Clearance Record"
-                        : isRetestRequested
-                          ? "Retest Assessment Request"
-                          : "Rejection Audit Record"}
-                    </span>
-                    <Tag color={statusBadge.color} className="m-0">
-                      {statusBadge.label}
-                    </Tag>
-                  </h4>
-                  {isRetestRequested && (
-                    <p className="text-xs text-amber-800 dark:text-amber-300 mt-1 mb-0">
-                      This driver was requested to retake the driving test. Any newly submitted
-                      attempt appears under Pending Verification.
-                    </p>
-                  )}
-                </div>
+              )}
+            </>
+          ) : (
+            <div className="p-4 text-center text-gray-400 flex flex-col items-center gap-2">
+              <AlertTriangle size={20} className="text-amber-400" />
+              <span className="text-[12px] max-w-[240px]">{error || (isRear ? rearMissingReason : frontMissingReason)}</span>
+              {url && (
                 <Button
                   size="small"
-                  icon={<EditOutlined />}
-                  onClick={() => setIsEditingDecision(true)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isRear) setRearVideoError(null);
+                    else setFrontVideoError(null);
+                    fetchSessionReport();
+                  }}
                 >
-                  {isRetestRequested ? "Override Decision" : "Amend Decision"}
+                  Reload video
                 </Button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs mb-3">
-                <div>
-                  <span className="text-gray-500 dark:text-slate-400 block">Final Score</span>
-                  <span className="font-semibold text-gray-900 dark:text-slate-100">
-                    {sessionData?.score_override ?? sessionData?.drive_score ?? "—"} / 100
-                    {sessionData?.score_override != null &&
-                      sessionData?.drive_score != null &&
-                      sessionData.score_override !== sessionData.drive_score && (
-                        <span className="text-gray-500 font-normal ml-1">
-                          (Auto: {sessionData.drive_score})
-                        </span>
-                      )}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-gray-500 dark:text-slate-400 block">Reviewed By</span>
-                  <span className="font-semibold text-gray-900 dark:text-slate-100">
-                    {sessionData?.reviewed_by_name || sessionData?.reviewed_by || "Admin"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-gray-500 dark:text-slate-400 block">Reviewed At</span>
-                  <span className="font-semibold text-gray-900 dark:text-slate-100">
-                    {formatDateTime(sessionData?.reviewed_at)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="text-xs bg-white/80 dark:bg-slate-900/60 p-3 rounded border border-gray-200 dark:border-slate-700">
-                <span className="text-gray-500 dark:text-slate-400 block mb-1 font-medium">
-                  Audit Review Remarks
-                </span>
-                <p className="text-gray-800 dark:text-slate-200 m-0 whitespace-pre-wrap">
-                  {existingRemarks || "No remarks recorded."}
-                </p>
-              </div>
-
-              <div className="flex justify-end mt-3">
-                <Button onClick={onClose} size="middle">
-                  Close
-                </Button>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="bg-blue-50 dark:bg-slate-800/70 p-4 rounded-lg border border-blue-200 dark:border-slate-700">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="font-semibold text-gray-900 dark:text-slate-100 text-sm m-0">
-                  Admin Final Decision & Clearance
-                </h4>
-                {!isPending && (
-                  <Button size="small" onClick={() => setIsEditingDecision(false)}>
-                    Cancel Override
+          )}
+        </div>
+        {list.length > 1 && (
+          <div className="flex items-center gap-1 px-2 py-1 bg-gray-900 border-t border-gray-800 flex-wrap">
+            <span className="text-[10.5px] text-gray-500 mr-1">Part</span>
+            {list.map((_, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => setSeg(idx)}
+                aria-pressed={segIdx === idx}
+                className={`min-w-[22px] h-5 px-1.5 rounded text-[10.5px] border-0 cursor-pointer ${
+                  segIdx === idx ? "bg-brand-500 text-white" : "bg-gray-800 text-gray-300 hover:bg-gray-700"
+                }`}
+              >
+                {idx + 1}
+              </button>
+            ))}
+          </div>
+        )}
+      </figure>
+    );
+  };
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      width="min(1240px, 96vw)"
+      centered
+      footer={null}
+      closable={false}
+      destroyOnClose
+      className="vd-modal"
+      styles={{ body: { padding: 0 } }}
+    >
+      <div className="flex flex-col h-[min(88vh,860px)]">
+        {/* Header */}
+        <header className="flex items-center gap-3 px-4 py-3 border-b border-gray-200 dark:border-gray-800 shrink-0">
+          <span className="w-10 h-10 rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300 flex items-center justify-center shrink-0">
+            <Video size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="!m-0 text-[15px] font-semibold text-gray-900 dark:text-gray-50 truncate">
+                {loading ? "Driving test review" : driverName}
+              </h2>
+              {!loading && (
+                <Badge tone={statusBadge.tone} dot>
+                  {statusBadge.label}
+                </Badge>
+              )}
+              {(sessionData?.is_retest || (sessionData?.attempt_number ?? 1) > 1) && (
+                <Badge tone="brand">{sessionData?.attempt_number ? `Attempt ${sessionData.attempt_number}` : "Retest"}</Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-3 text-[12px] text-gray-500 dark:text-gray-400 mt-0.5 flex-wrap">
+              {sessionData?.phone_number && <span className="font-mono">{sessionData.phone_number}</span>}
+              <button
+                type="button"
+                className="p-0 border-0 bg-transparent cursor-pointer font-mono hover:text-brand-600 dark:hover:text-brand-300 inline-flex items-center gap-1"
+                onClick={() => {
+                  navigator.clipboard.writeText(sessionId);
+                  message.success("Session ID copied");
+                }}
+                aria-label="Copy session ID"
+              >
+                Session {sessionId?.substring(0, 8)} <Copy size={11} />
+              </button>
+              {sessionData?.started_at && <span>{formatDateTime(sessionData.started_at)}</span>}
+              {sessionData && (
+                <span className="inline-flex items-center gap-1">
+                  <Camera size={12} />
+                  {sessionData.simultaneous_camera_supported ? "Dual camera" : "Single camera"}
+                </span>
+              )}
+            </div>
+          </div>
+          {autoScore != null && (
+            <div className="text-right shrink-0 pr-3 border-r border-gray-200 dark:border-gray-800">
+              <p className="m-0 text-[11px] text-gray-500 dark:text-gray-400">Auto score</p>
+              <p className={`m-0 text-[20px] font-bold leading-tight tabular-nums ${scoreTone(autoScore).text}`}>
+                {autoScore}
+                <span className="text-[12px] font-medium text-gray-400">/100</span>
+              </p>
+            </div>
+          )}
+          <Tooltip title="Close (Esc)">
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              className="w-8 h-8 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+            >
+              <X size={18} />
+            </button>
+          </Tooltip>
+        </header>
+
+        {loading ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-gray-500">
+            <Spin />
+            <span className="text-[13px]">Loading recordings and telemetry…</span>
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_360px]">
+            {/* Left: playback */}
+            <section className="min-h-0 overflow-y-auto p-4 space-y-3 custom-scrollbar" aria-label="Recordings">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {renderCamera("rear")}
+                {renderCamera("front")}
+              </div>
+
+              {/* Transport + timeline */}
+              <div className="vd-card p-3">
+                <div className="flex items-center gap-1">
+                  <Tooltip title={isPlaying ? "Pause (Space)" : "Play (Space)"}>
+                    <button
+                      type="button"
+                      disabled={!canPlay}
+                      onClick={togglePlayPause}
+                      aria-label={isPlaying ? "Pause" : "Play"}
+                      className="w-9 h-9 rounded-full flex items-center justify-center border-0 cursor-pointer bg-brand-600 text-white hover:bg-brand-700 disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-800"
+                    >
+                      {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} className="ml-0.5" fill="currentColor" />}
+                    </button>
+                  </Tooltip>
+                  <Tooltip title="Back 5s (←)">
+                    <button type="button" aria-label="Back 5 seconds" disabled={!canPlay} onClick={() => seekBy(-5)} className="w-8 h-8 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40">
+                      <RotateCcw size={15} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip title="Forward 5s (→)">
+                    <button type="button" aria-label="Forward 5 seconds" disabled={!canPlay} onClick={() => seekBy(5)} className="w-8 h-8 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40">
+                      <RotateCw size={15} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip title={isMuted ? "Unmute (M)" : "Mute (M)"}>
+                    <button type="button" aria-label={isMuted ? "Unmute" : "Mute"} onClick={() => setIsMuted((m) => !m)} className="w-8 h-8 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800">
+                      {isMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+                    </button>
+                  </Tooltip>
+                  <span className="ml-2 font-mono text-[12.5px] text-gray-800 dark:text-gray-200 tabular-nums">
+                    {formatSeconds(currentTimeSec)} <span className="text-gray-400">/ {formatSeconds(totalDurationSec)}</span>
+                  </span>
+                  {scrubberData.length > 0 && (
+                    <span className="ml-auto text-[11px] text-gray-400 hidden sm:inline">{scrubberData.length} telemetry points</span>
+                  )}
+                </div>
+
+                {/* Scrubber with event markers */}
+                <div className="relative mt-3 mb-1 h-5">
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, totalDurationSec)}
+                    step={0.1}
+                    value={Math.min(currentTimeSec, Math.max(1, totalDurationSec))}
+                    disabled={!canPlay}
+                    onChange={(e) => handleSeek(Number(e.target.value))}
+                    aria-label="Seek recording"
+                    aria-valuetext={`${formatSeconds(currentTimeSec)} of ${formatSeconds(totalDurationSec)}`}
+                    className="absolute inset-x-0 top-1/2 -translate-y-1/2 w-full h-1.5 rounded-full appearance-none cursor-pointer bg-gray-200 dark:bg-gray-700 accent-brand-600 disabled:cursor-not-allowed"
+                  />
+                  {totalDurationSec > 0 &&
+                    eventMarks.map((m, i) => (
+                      <Tooltip key={i} title={`${formatSeconds(m.relSec)} · ${m.label}${m.speed ? ` (${Math.round(m.speed)} km/h)` : ""}`}>
+                        <button
+                          type="button"
+                          aria-label={`Jump to ${m.label} at ${formatSeconds(m.relSec)}`}
+                          onClick={() => handleSeek(m.relSec)}
+                          className={`absolute -top-1 w-2.5 h-2.5 -ml-[5px] rounded-full border-2 border-white dark:border-gray-900 cursor-pointer p-0 ${m.severe ? "bg-rose-500" : "bg-amber-500"}`}
+                          style={{ left: `${Math.min(100, (m.relSec / totalDurationSec) * 100)}%` }}
+                        />
+                      </Tooltip>
+                    ))}
+                </div>
+
+                {/* Event list */}
+                <div className="mt-2 flex items-center gap-1.5 flex-wrap">
+                  {eventMarks.length ? (
+                    eventMarks.map((m, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => handleSeek(m.relSec)}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11.5px] cursor-pointer capitalize ${
+                          m.severe
+                            ? "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                            : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                        }`}
+                      >
+                        <span className="font-mono tabular-nums">{formatSeconds(m.relSec)}</span> {m.label}
+                        {m.speed ? <span className="opacity-70">· {Math.round(m.speed)} km/h</span> : null}
+                      </button>
+                    ))
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-[12px] text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 size={13} /> No flagged events
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Score breakdown */}
+              <div className="vd-card p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Score breakdown</p>
+                  {parsedBreakdown.hasBreakdown ? (
+                    <span className="text-[12px] text-gray-500 dark:text-gray-400 tabular-nums">
+                      <span className={`font-semibold ${scoreTone((parsedBreakdown.totalPoints / Math.max(parsedBreakdown.maxTotalPoints, 1)) * 100).text}`}>
+                        {parsedBreakdown.totalPoints}
+                      </span>{" "}
+                      / {parsedBreakdown.maxTotalPoints} pts
+                      {parsedBreakdown.hasScoreMismatch && sessionData?.drive_score != null && (
+                        <Tooltip
+                          title={`Recorded session score (${sessionData.drive_score}/100) differs from category sum (${parsedBreakdown.totalPoints}/${parsedBreakdown.maxTotalPoints}), e.g. due to manual override.`}
+                        >
+                          <span className="ml-2 underline decoration-dotted cursor-help">Session {sessionData.drive_score}/100</span>
+                        </Tooltip>
+                      )}
+                    </span>
+                  ) : null}
+                </div>
+                {!parsedBreakdown.hasBreakdown ? (
+                  <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">
+                    Category breakdown wasn't recorded for this session
+                    {sessionData?.drive_score != null ? ` · overall score ${sessionData.drive_score}/100.` : "."}
+                  </p>
+                ) : (
+                  <ul className="m-0 p-0 list-none grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+                    {parsedBreakdown.categories.map((cat) => (
+                      <li key={cat.key}>
+                        <div className="flex justify-between gap-2 text-[12px] mb-1">
+                          <Tooltip title={cat.subLabel}>
+                            <span className="truncate text-gray-700 dark:text-gray-300">{cat.label}</span>
+                          </Tooltip>
+                          <span className="font-semibold tabular-nums text-gray-900 dark:text-gray-100 shrink-0">
+                            {cat.score}
+                            <span className="font-normal text-gray-400">/{cat.max}</span>
+                          </span>
+                        </div>
+                        <div
+                          className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden"
+                          role="meter"
+                          aria-valuemin={0}
+                          aria-valuemax={cat.max}
+                          aria-valuenow={cat.score}
+                          aria-label={cat.label}
+                        >
+                          <div className={`h-full rounded-full ${scoreTone(cat.percent).bar}`} style={{ width: `${cat.percent}%` }} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            {/* Right: infractions + decision */}
+            <aside className="min-h-0 flex flex-col border-t lg:border-t-0 lg:border-l border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-white/[0.02]">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Sensor infractions</p>
+                    <Badge tone={totalInfractions ? "red" : "green"}>{totalInfractions ? `${totalInfractions} total` : "None"}</Badge>
+                  </div>
+                  <ul className="m-0 p-0 list-none grid grid-cols-2 gap-1.5">
+                    {infractionRows.map((r) => (
+                      <li
+                        key={r.label}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[12px] ${
+                          r.count > 0
+                            ? r.severe
+                              ? "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                              : "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300"
+                            : "border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400"
+                        }`}
+                      >
+                        <span className="truncate">{r.label}</span>
+                        <span className="font-semibold tabular-nums">{r.count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {!showForm ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Decision</p>
+                      <Button size="small" icon={<PenLine size={13} />} onClick={() => setIsEditingDecision(true)}>
+                        {isRetestRequested ? "Override" : "Amend"}
+                      </Button>
+                    </div>
+                    <div
+                      className={`rounded-lg border p-3 ${
+                        isApproved
+                          ? "border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/10"
+                          : isRetestRequested
+                            ? "border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10"
+                            : "border-rose-200 bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10"
+                      }`}
+                    >
+                      <Badge tone={statusBadge.tone} dot>
+                        {statusBadge.label}
+                      </Badge>
+                      {isRetestRequested && (
+                        <p className="m-0 mt-2 text-[12px] text-amber-800 dark:text-amber-300">
+                          The driver was asked to retake the test. A new attempt will appear under awaiting review.
+                        </p>
+                      )}
+                      <dl className="m-0 mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[12px]">
+                        <div>
+                          <dt className="text-gray-500 dark:text-gray-400">Final score</dt>
+                          <dd className="m-0 font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
+                            {finalScore ?? "—"}/100
+                            {sessionData?.score_override != null && sessionData?.drive_score != null && sessionData.score_override !== sessionData.drive_score && (
+                              <span className="font-normal text-gray-500"> (auto {sessionData.drive_score})</span>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-gray-500 dark:text-gray-400">Reviewed by</dt>
+                          <dd className="m-0 font-semibold text-gray-900 dark:text-gray-100 truncate">
+                            {sessionData?.reviewed_by_name || sessionData?.reviewed_by || "Admin"}
+                          </dd>
+                        </div>
+                        <div className="col-span-2">
+                          <dt className="text-gray-500 dark:text-gray-400">Reviewed at</dt>
+                          <dd className="m-0 font-semibold text-gray-900 dark:text-gray-100">{formatDateTime(sessionData?.reviewed_at)}</dd>
+                        </div>
+                      </dl>
+                    </div>
+                    <div>
+                      <p className="m-0 mb-1 text-[11px] text-gray-500 dark:text-gray-400">Remarks</p>
+                      <p className="m-0 text-[12.5px] text-gray-800 dark:text-gray-200 whitespace-pre-wrap rounded-md border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-2.5">
+                        {existingRemarks || "No remarks recorded."}
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Your decision</p>
+                      {!isPending && (
+                        <Button size="small" type="text" onClick={() => setIsEditingDecision(false)}>
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+                    {!isPending && (
+                      <p className="m-0 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10 px-2.5 py-2 text-[12px] text-amber-800 dark:text-amber-300">
+                        <AlertTriangle size={13} className="shrink-0 mt-px" />
+                        This replaces the current “{statusBadge.label}” decision.
+                      </p>
+                    )}
+
+                    <div role="radiogroup" aria-label="Decision" className="grid grid-cols-3 gap-1.5">
+                      {DECISION_OPTIONS.map((opt) => {
+                        const selected = decision === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => setDecision(opt.value)}
+                            className={`flex flex-col items-center gap-0.5 py-2 rounded-lg border-2 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                              selected
+                                ? opt.active
+                                : "border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-700"
+                            }`}
+                          >
+                            {opt.icon}
+                            <span className="text-[12.5px] font-semibold">{opt.label}</span>
+                            <span className="text-[10.5px] opacity-70">{opt.hint}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <label htmlFor="dt-score-override" className="text-[12px] text-gray-600 dark:text-gray-300">
+                        Final score <span className="text-gray-400">(optional override)</span>
+                      </label>
+                      <InputNumber
+                        id="dt-score-override"
+                        min={0}
+                        max={100}
+                        value={scoreOverride}
+                        onChange={(val) => setScoreOverride(val ?? undefined)}
+                        addonAfter="/100"
+                        size="small"
+                        className="w-28"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="dt-remarks" className="block text-[12px] text-gray-600 dark:text-gray-300 mb-1">
+                        Remarks <span className="text-rose-500">*</span>
+                        <span className="text-gray-400"> · kept in the audit trail</span>
+                      </label>
+                      <div className="flex flex-wrap gap-1 mb-1.5">
+                        {DECISION_OPTIONS.find((o) => o.value === decision)?.templates.map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setNotes((n) => (n.trim() ? `${n.trim()} ${t}` : t))}
+                            className="px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-[11px] text-gray-600 dark:text-gray-300 cursor-pointer hover:border-gray-300"
+                          >
+                            + {t}
+                          </button>
+                        ))}
+                      </div>
+                      <TextArea
+                        id="dt-remarks"
+                        rows={3}
+                        placeholder="What did you see? Why this decision?"
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        status={notes.length > 0 && notes.trim().length < 5 ? "warning" : undefined}
+                      />
+                      <p className="m-0 mt-1 text-[11px] text-gray-400">At least 5 characters.</p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Sticky actions */}
+              <div className="shrink-0 flex items-center justify-end gap-2 px-4 py-3 border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
+                <span className="mr-auto text-[11px] text-gray-400 hidden xl:inline">Space · ← → · M</span>
+                <Button onClick={onClose}>{showForm ? "Cancel" : "Close"}</Button>
+                {showForm && (
+                  <Button
+                    type="primary"
+                    danger={decision === "REJECTED"}
+                    icon={<Check size={15} />}
+                    onClick={handleDecisionSubmit}
+                    loading={submitting}
+                    disabled={notes.trim().length < 5}
+                    className={decision === "APPROVED" ? "!bg-emerald-600 hover:!bg-emerald-700" : decision === "RETEST_REQUESTED" ? "!bg-amber-600 hover:!bg-amber-700" : ""}
+                  >
+                    {decision === "APPROVED" ? "Approve driver" : decision === "RETEST_REQUESTED" ? "Request retest" : "Reject driver"}
                   </Button>
                 )}
               </div>
-
-              {!isPending && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  className="mb-3 text-xs"
-                  message={`You are modifying an existing "${statusBadge.label}" decision. Submitting will overwrite the current audit status.`}
-                />
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 dark:text-slate-300 mb-1">
-                    Clearance Decision
-                  </label>
-                  <Radio.Group
-                    value={decision}
-                    onChange={(e) => setDecision(e.target.value as ReviewDecision)}
-                    buttonStyle="solid"
-                  >
-                    <Radio.Button value="APPROVED" className="text-xs">
-                      <CheckCircleOutlined className="mr-1" /> Approve Driver
-                    </Radio.Button>
-                    <Radio.Button value="RETEST_REQUESTED" className="text-xs">
-                      <ReloadOutlined className="mr-1" /> Request Retest
-                    </Radio.Button>
-                    <Radio.Button value="REJECTED" className="text-xs">
-                      <CloseCircleOutlined className="mr-1" /> Reject
-                    </Radio.Button>
-                  </Radio.Group>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 dark:text-slate-300 mb-1">
-                    Score Override (Optional)
-                  </label>
-                  <InputNumber
-                    min={0}
-                    max={100}
-                    value={scoreOverride}
-                    onChange={(val) => setScoreOverride(val ?? undefined)}
-                    className="w-32 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="mb-3">
-                <label className="block text-xs font-medium text-gray-700 dark:text-slate-300 mb-1">
-                  Audit Review Remarks <span className="text-red-500">*</span>
-                </label>
-                <TextArea
-                  rows={2}
-                  placeholder="State reason for approval, retest requirement, or score adjustments..."
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2">
-                <Button onClick={onClose} size="middle">
-                  Cancel
-                </Button>
-                <Button
-                  type="primary"
-                  onClick={handleDecisionSubmit}
-                  loading={submitting}
-                  className={decision === "APPROVED" ? "bg-green-600 hover:bg-green-700" : ""}
-                  size="middle"
-                >
-                  Submit Decision & Update Driver Status
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+            </aside>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 };

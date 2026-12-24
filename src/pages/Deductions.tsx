@@ -1,523 +1,535 @@
-import React, { useState, useEffect } from "react";
-import DeductionTable from "../components/DeductionsTable/DeductionsTable";
-import {
-  CalculatorOutlined,
-  DollarOutlined,
-  WarningOutlined,
-  ArrowDownOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
-import { Button, Select, DatePicker, Pagination } from "antd";
-import { IoMdRefresh } from "react-icons/io";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Button, Pagination, Table, Tooltip } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Download, Lock, MinusCircle, ReceiptText, RefreshCw, Settings2, Wallet, WalletCards, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
+import * as XLSX from "xlsx";
+import axiosIns from "../api/axios";
+import type { RideWalletConfig, RideWalletKpis, RideWalletTransactionRow } from "../api/rideWalletApi";
+import { useHasPermission } from "../hooks/usePermission";
+import { messageApi } from "../utilities/antdStaticHolder";
+import { initialsOf } from "../utils/initials";
+import { Badge, EmptyState, PageHeader, SearchInput, StatCard } from "../components/ui";
+import DeductionDetail from "../components/Deductions/DeductionDetail";
+import ManualDeductionModal from "../components/Deductions/ManualDeductionModal";
+import {
+  STATUS_TONE,
+  VIEW_QUERY,
+  adjustmentReason,
+  configRule,
+  inr,
+  isDecrease,
+  num,
+  rideCharge,
+  statusLabel,
+  when,
+  whenShort,
+  type DeductionView,
+} from "../components/Deductions/deductionUtils";
 
-export interface Driver {
-  fullName: string;
-  id: string;
-  phone: string;
-}
-export type DeductionStatus = "Success" | "Failed" | "Pending" | "Initiated" | "Reversed";
+const PAGE_MAX = 100; // the ledger endpoint caps each page at 100 rows
 
-export interface Deduction {
-  id: string;
-  driver: Driver;
-  amount: string;
-  trip: string;
-  type: string;
-  balanceBefore: string;
-  balanceAfter: string;
-  status: DeductionStatus;
-  date: string;
-  reference: string;
-  performedBy: string;
-}
+type Ledger = { data: RideWalletTransactionRow[]; total: number };
 
-const Deductions = () => {
-  const DATA: Deduction[] = [
+const fetchLedger = async (view: DeductionView, page: number, limit: number, search: string): Promise<Ledger> => {
+  const res = await axiosIns.get("/api/ride-wallet/transactions", {
+    params: { page, limit, search: search || undefined, ...VIEW_QUERY[view] },
+    silent: true,
+  } as Parameters<typeof axiosIns.get>[1]);
+  return { data: res.data?.data?.data || [], total: res.data?.data?.total || 0 };
+};
+
+const DriverCell = ({ r }: { r: RideWalletTransactionRow }) => (
+  <div className="flex min-w-0 items-center gap-2.5">
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-semibold text-gray-600 dark:bg-white/5 dark:text-gray-300">
+      {initialsOf(r.driver_name || "?")}
+    </div>
+    <div className="min-w-0">
+      <p className="truncate text-[13px] font-medium text-gray-900 dark:text-gray-100">{r.driver_name || "Unknown driver"}</p>
+      <p className="truncate text-[11px] text-gray-500 dark:text-gray-400">{r.t2d_id || r.driver_phone || "—"}</p>
+    </div>
+  </div>
+);
+
+const BalanceCell = ({ r }: { r: RideWalletTransactionRow }) => {
+  const empty = num(r.balance_after) <= 0;
+  return (
+    <div className="text-right">
+      <p className={`text-[13px] font-medium tabular-nums ${empty ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-gray-100"}`}>{inr(r.balance_after)}</p>
+      <p className="text-[11px] tabular-nums text-gray-400">from {inr(r.balance_before)}</p>
+    </div>
+  );
+};
+
+const Deductions: React.FC = () => {
+  const navigate = useNavigate();
+  const canRead = useHasPermission("recharge", "read");
+  const canAdjust = useHasPermission("recharge", "update");
+
+  const [view, setView] = useState<DeductionView>("rides");
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
+  const [rows, setRows] = useState<RideWalletTransactionRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState<Record<DeductionView, number | null>>({ rides: null, manual: null });
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<"forbidden" | "error" | null>(null);
+
+  const [kpis, setKpis] = useState<RideWalletKpis | null>(null);
+  const [config, setConfig] = useState<RideWalletConfig | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+
+  const [selected, setSelected] = useState<RideWalletTransactionRow | null>(null);
+  const [deductOpen, setDeductOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebounced(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // Wallet totals + the current charging rule.
+  const loadSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const res = await axiosIns.get("/api/ride-wallet/wallets", { params: { page: 1, limit: 1 }, silent: true } as Parameters<typeof axiosIns.get>[1]);
+      setKpis(res.data?.data?.kpis || null);
+      setConfig(res.data?.data?.config || null);
+    } catch {
+      setKpis(null);
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  // Count for the tab we're not looking at (the open tab's count comes with its rows).
+  const loadOtherCount = useCallback(async (other: DeductionView, q: string) => {
+    try {
+      const res = await fetchLedger(other, 1, 1, q);
+      setCounts((c) => ({ ...c, [other]: res.total }));
+    } catch {
+      setCounts((c) => ({ ...c, [other]: null }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!canRead) return;
+    loadSummary();
+  }, [canRead, loadSummary, reloadKey]);
+
+  useEffect(() => {
+    if (!canRead) return;
+    let cancelled = false;
+    setLoading(true);
+    fetchLedger(view, page, pageSize, debounced)
+      .then((res) => {
+        if (cancelled) return;
+        setRows(res.data);
+        setTotal(res.total);
+        setCounts((c) => ({ ...c, [view]: res.total }));
+        setFailed(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRows([]);
+        setTotal(0);
+        setFailed(err?.response?.status === 403 ? "forbidden" : "error");
+      })
+      .finally(() => !cancelled && setLoading(false));
+    loadOtherCount(view === "rides" ? "manual" : "rides", debounced);
+    return () => {
+      cancelled = true;
+    };
+  }, [canRead, view, page, pageSize, debounced, reloadKey, loadOtherCount]);
+
+  const refresh = () => setReloadKey((k) => k + 1);
+
+  // Shortfalls on the page being viewed (the server doesn't total these).
+  const pageShortfall = useMemo(
+    () => (view === "rides" ? rows.reduce((s, r) => s + rideCharge(r).shortfall, 0) : 0),
+    [rows, view],
+  );
+
+  const exportExcel = async () => {
+    setExporting(true);
+    try {
+      const all: RideWalletTransactionRow[] = [];
+      const pages = Math.min(Math.ceil(total / PAGE_MAX), 50);
+      for (let p = 1; p <= pages; p++) {
+        const res = await fetchLedger(view, p, PAGE_MAX, debounced);
+        all.push(...res.data);
+        if (res.data.length < PAGE_MAX) break;
+      }
+      const sheet = all.map((t) => {
+        const base = {
+          Date: dayjs(t.created_at).format("YYYY-MM-DD HH:mm"),
+          Driver: t.driver_name || t.driver_id,
+          "T2D ID": t.t2d_id || "",
+          Phone: t.driver_phone || "",
+        };
+        if (view === "rides") {
+          const c = rideCharge(t);
+          return {
+            ...base,
+            Trip: c.tripCode || "",
+            "Trip fare": c.fare ?? "",
+            "Charge due": c.requested,
+            Deducted: c.deducted,
+            "Not collected": c.shortfall,
+            "Balance before": num(t.balance_before),
+            "Balance after": num(t.balance_after),
+            Status: statusLabel(t.status),
+            Reference: t.transaction_reference,
+          };
+        }
+        return {
+          ...base,
+          Direction: isDecrease(t) ? "Deducted" : "Added",
+          Amount: num(t.amount) * (isDecrease(t) ? -1 : 1),
+          Reason: adjustmentReason(t),
+          "Balance before": num(t.balance_before),
+          "Balance after": num(t.balance_after),
+          Reference: t.transaction_reference,
+        };
+      });
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheet), view === "rides" ? "Ride charges" : "Manual adjustments");
+      XLSX.writeFile(wb, `Deductions_${view === "rides" ? "rides" : "manual"}_${dayjs().format("YYYY-MM-DD")}.xlsx`);
+      messageApi.success(`Downloaded ${all.length} ${all.length === 1 ? "entry" : "entries"}${total > all.length ? ` (first ${all.length} of ${total})` : ""}`);
+    } catch {
+      messageApi.error("Couldn't build the download. Please try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const rideColumns: ColumnsType<RideWalletTransactionRow> = [
     {
-      id: "DED-2024-001",
-      driver: { fullName: "John Smith", id: "DRV-001", phone: "+1234567890" },
-      amount: "$125.50",
-      trip: "TRP-2024-001",
-      type: "Commission",
-      balanceBefore: "$1,250.00",
-      balanceAfter: "$1,124.50",
-      status: "Success",
-      date: "Jan 15, 2024",
-      reference: "REF-001",
-      performedBy: "System",
+      title: "When",
+      key: "when",
+      width: 150,
+      render: (_, r) => (
+        <Tooltip title={when(r.created_at)}>
+          <span className="text-[13px] text-gray-700 dark:text-gray-300">{whenShort(r.created_at)}</span>
+        </Tooltip>
+      ),
     },
+    { title: "Driver", key: "driver", width: 230, render: (_, r) => <DriverCell r={r} /> },
     {
-      id: "DED-2024-002",
-      driver: {
-        fullName: "Alice Johnson",
-        id: "DRV-002",
-        phone: "+1234567891",
+      title: "Trip",
+      key: "trip",
+      width: 150,
+      render: (_, r) => {
+        const c = rideCharge(r);
+        return (
+          <div className="min-w-0">
+            <p className="truncate font-mono text-[12px] text-gray-800 dark:text-gray-200">{c.tripCode || "—"}</p>
+            <p className="text-[11px] tabular-nums text-gray-500 dark:text-gray-400">{c.fare != null ? `${inr(c.fare)} fare` : ""}</p>
+          </div>
+        );
       },
-      amount: "$45.75",
-      trip: "TRP-2024-002",
-      type: "Penalty",
-      balanceBefore: "$890.25",
-      balanceAfter: "$844.50",
-      status: "Failed",
-      date: "Jan 14, 2024",
-      reference: "REF-002",
-      performedBy: "Admin",
     },
     {
-      id: "DED-2024-003",
-      driver: {
-        fullName: "Bob Williams",
-        id: "DRV-003",
-        phone: "+1234567892",
+      title: "Charged",
+      key: "charged",
+      width: 190,
+      render: (_, r) => {
+        const c = rideCharge(r);
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[13px] font-semibold tabular-nums text-gray-900 dark:text-white">{inr(c.deducted)}</span>
+            {c.shortfall > 0 && (
+              <Tooltip title={`Charge due was ${inr(c.requested)} — the wallet only had ${inr(c.deducted)}`}>
+                <span>
+                  <Badge tone="amber">{inr(c.shortfall)} short</Badge>
+                </span>
+              </Tooltip>
+            )}
+            {r.status !== "COMPLETED" && <Badge tone={STATUS_TONE[r.status] || "gray"}>{statusLabel(r.status)}</Badge>}
+          </div>
+        );
       },
-      amount: "$15.00",
-      trip: "TRP-2024-003",
-      type: "Penalty",
-      balanceBefore: "$500.00",
-      balanceAfter: "$485.00",
-      status: "Pending",
-      date: "Jan 13, 2024",
-      reference: "REF-003",
-      performedBy: "System",
     },
-    {
-      id: "DED-2024-004",
-      driver: {
-        fullName: "David Brown",
-        id: "DRV-004",
-        phone: "+1234567893",
-      },
-      amount: "$60.00",
-      trip: "TRP-2024-004",
-      type: "Commission",
-      balanceBefore: "$750.00",
-      balanceAfter: "$690.00",
-      status: "Success",
-      date: "Jan 12, 2024",
-      reference: "REF-004",
-      performedBy: "System",
-    },
+    { title: <span className="block text-right">Wallet after</span>, key: "bal", width: 140, render: (_, r) => <BalanceCell r={r} /> },
   ];
 
-  // Main navigation tab states
-  const [mainTab, setMainTab] = useState<"ALL" | "COMMISSION" | "PENALTY">("ALL");
-
-  // Filters state
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [dateRange, setDateRange] = useState<any>(null);
-
-  // Pagination state
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
-
-  // Reset page when filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [mainTab, statusFilter, searchQuery, dateRange]);
-
-  // Dynamic filter computation logic
-  const filteredData = React.useMemo(() => {
-    let result = [...DATA];
-
-    // 1. Type Menu filter
-    if (mainTab === "COMMISSION") {
-      result = result.filter((item) => item.type === "Commission");
-    } else if (mainTab === "PENALTY") {
-      result = result.filter((item) => item.type === "Penalty");
-    }
-
-    // 2. Status Filter
-    if (statusFilter) {
-      result = result.filter((item) => item.status === statusFilter);
-    }
-
-    // 3. Search Filter
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (item) =>
-          item.id?.toLowerCase().includes(q) ||
-          item.driver?.fullName?.toLowerCase().includes(q) ||
-          item.driver?.id?.toLowerCase().includes(q) ||
-          item.reference?.toLowerCase().includes(q)
-      );
-    }
-
-    // 4. Date Range Filter
-    if (dateRange && dateRange[0] && dateRange[1]) {
-      const start = dateRange[0].startOf("day");
-      const end = dateRange[1].endOf("day");
-      result = result.filter((item) => {
-        if (!item.date) return false;
-        const date = dayjs(item.date);
-        return (date.isAfter(start) || date.isSame(start)) && (date.isBefore(end) || date.isSame(end));
-      });
-    }
-
-    return result;
-  }, [mainTab, statusFilter, searchQuery, dateRange]);
-
-  // Slice paginated subsets
-  const paginatedData = React.useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-    return filteredData.slice(startIndex, startIndex + pageSize);
-  }, [filteredData, currentPage, pageSize]);
-
-  // Statistics calculation helpers
-  const parseAmount = (val: string) => {
-    return parseFloat(val.replace(/[$,]/g, "")) || 0;
-  };
-
-  const formatCurrency = (val: number) => {
-    return `$${val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
-
-  const stats = React.useMemo(() => {
-    const list = filteredData;
-    const commissions = list.filter((item) => item.type === "Commission").reduce((sum, item) => sum + parseAmount(item.amount), 0);
-    const penalties = list.filter((item) => item.type === "Penalty").reduce((sum, item) => sum + parseAmount(item.amount), 0);
-    const netAmount = list.reduce((sum, item) => sum + parseAmount(item.amount), 0);
-
-    return [
-      {
-        title: "Total Deductions",
-        value: list.length,
-        label: "transactions",
-        icon: <CalculatorOutlined />,
-        iconColor: "text-blue-500 dark:text-blue-400",
-        iconBg: "bg-blue-50 dark:bg-blue-500/10",
-        sparklineColor: "blue",
+  const manualColumns: ColumnsType<RideWalletTransactionRow> = [
+    rideColumns[0],
+    rideColumns[1],
+    {
+      title: "Change",
+      key: "change",
+      width: 140,
+      render: (_, r) => {
+        const down = isDecrease(r);
+        return (
+          <span className={`inline-flex items-center gap-1 text-[13px] font-semibold tabular-nums ${down ? "text-gray-900 dark:text-white" : "text-emerald-600 dark:text-emerald-400"}`}>
+            {down ? <ArrowDownRight size={14} className="text-red-500" /> : <ArrowUpRight size={14} />}
+            {down ? "−" : "+"}
+            {inr(r.amount)}
+          </span>
+        );
       },
-      {
-        title: "Total Commission",
-        value: formatCurrency(commissions),
-        label: "fees collected",
-        icon: <DollarOutlined />,
-        iconColor: "text-emerald-500 dark:text-emerald-400",
-        iconBg: "bg-emerald-50 dark:bg-emerald-500/10",
-        sparklineColor: "green",
-      },
-      {
-        title: "Total Penalties",
-        value: formatCurrency(penalties),
-        label: "fines charged",
-        icon: <WarningOutlined />,
-        iconColor: "text-rose-500 dark:text-rose-400",
-        iconBg: "bg-rose-50 dark:bg-rose-500/10",
-        sparklineColor: "red",
-      },
-      {
-        title: "Net Deduction",
-        value: formatCurrency(netAmount),
-        label: "total debits",
-        icon: <ArrowDownOutlined />,
-        iconColor: "text-amber-500 dark:text-amber-400",
-        iconBg: "bg-amber-50 dark:bg-amber-500/10",
-        sparklineColor: "orange",
-      },
-    ];
-  }, [filteredData]);
+    },
+    {
+      title: "Reason",
+      key: "reason",
+      render: (_, r) => <p className="line-clamp-2 text-[13px] text-gray-700 dark:text-gray-300">{adjustmentReason(r)}</p>,
+    },
+    { title: <span className="block text-right">Wallet after</span>, key: "bal", width: 140, render: (_, r) => <BalanceCell r={r} /> },
+  ];
+
+  if (!canRead || failed === "forbidden") {
+    return (
+      <div className="vd-page">
+        <PageHeader title="Deductions" description="Money taken from drivers' ride wallets" icon={<MinusCircle size={20} />} />
+        <div className="flex flex-1 items-center justify-center px-4 pb-6">
+          <EmptyState
+            icon={<Lock size={20} />}
+            title="You can't see wallet records"
+            description="Deductions come from the drivers' ride wallets. Ask a super admin to give your role read access to “Ride wallet & plans”."
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const tabs: { key: DeductionView; label: string; hint: string }[] = [
+    { key: "rides", label: "Ride charges", hint: "Taken automatically when a ride finishes" },
+    { key: "manual", label: "Manual adjustments", hint: "Made by admins, in either direction" },
+  ];
+
+  const lowCount = kpis?.low_balance_drivers_count ?? 0;
+  const zeroCount = kpis?.zero_balance_drivers_count ?? 0;
 
   return (
-    <div className="w-full h-full flex flex-col bg-[#f8f9fa] dark:bg-[#0b0f19] overflow-hidden">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0">
-        {/* Title & Description */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <CalculatorOutlined className="text-lg" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Deductions</h1>
-          <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">Management</p>
-        </div>
+    <div className="vd-page">
+      <PageHeader
+        title="Deductions"
+        description="Money taken from drivers' ride wallets — per ride and by admins"
+        icon={<MinusCircle size={20} />}
+        actions={
+          <>
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={refresh} />
+            </Tooltip>
+            <Tooltip title={total ? `Download the ${total > 5000 ? "first 5,000" : total} entries in this list` : "Nothing to export"}>
+              <Button icon={<Download size={15} />} disabled={!total} loading={exporting} onClick={exportExcel}>
+                Export
+              </Button>
+            </Tooltip>
+            {canAdjust && (
+              <Button type="primary" icon={<MinusCircle size={15} />} onClick={() => setDeductOpen(true)}>
+                Deduct from a driver
+              </Button>
+            )}
+          </>
+        }
+      />
 
-        <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-          <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-          <input
-            type="text"
-            placeholder="Search driver, trip, or ref..."
-            className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400 border-none shadow-none focus:ring-0"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5 md:px-6">
+        {/* Stats */}
+        <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
+          <StatCard
+            label="Deducted so far"
+            value={kpis ? inr(kpis.total_ride_value_deducted, 0) : "—"}
+            icon={<ReceiptText size={18} />}
+            tone="brand"
+            hint="All ride wallets, all time"
+            loading={summaryLoading && !kpis}
+          />
+          <StatCard
+            label="Ride charges"
+            value={counts.rides != null ? counts.rides.toLocaleString("en-IN") : "—"}
+            icon={<WalletCards size={18} />}
+            tone="gray"
+            hint={debounced ? "Matching your search" : "Completed rides charged"}
+            loading={counts.rides == null && loading}
+          />
+          <StatCard
+            label="Low on balance"
+            value={kpis ? lowCount : "—"}
+            icon={<AlertTriangle size={18} />}
+            tone={lowCount ? "amber" : "gray"}
+            hint={config ? `Drivers at or below ${inr(config.low_balance_threshold, 0)}` : "Drivers near the limit"}
+            loading={summaryLoading && !kpis}
+          />
+          <StatCard
+            label="Empty wallets"
+            value={kpis ? zeroCount : "—"}
+            icon={<Wallet size={18} />}
+            tone={zeroCount ? "red" : "gray"}
+            hint={zeroCount ? "Can't take rides until they recharge" : "Every driver has balance"}
+            loading={summaryLoading && !kpis}
           />
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[10px] font-extrabold uppercase tracking-wider whitespace-nowrap">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            {filteredData.length} results
-          </span>
-
-          <Button
-            type="primary"
-            icon={<IoMdRefresh className="text-lg" />}
-            onClick={() => { }}
-            className="px-4 h-10 rounded-lg font-bold text-xs uppercase tracking-wider border-none !bg-blue-600 hover:!bg-blue-700 text-white shadow-sm flex items-center justify-center gap-1.5 hover:scale-[1.01] transition-all"
-          >
-            Refresh Data
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* SIDEBAR */}
-        <div className="w-[220px] flex-shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-10 shadow-[2px_0_10px_rgba(0,0,0,0.02)]">
-          <div className="flex-1 overflow-y-auto p-4 space-y-8 custom-scrollbar">
-            {/* Sidenav views section */}
-            <div className="flex flex-col gap-1">
-              <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5">
-                Views
+        {/* Current rule */}
+        {config && (
+          <div className="vd-card flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300">
+                <Settings2 size={16} />
               </span>
-
-              <div
-                onClick={() => setMainTab("ALL")}
-                className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "ALL"
-                  ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                  }`}
-              >
-                <div className="flex items-center gap-2 text-xs">
-                  <CalculatorOutlined className="text-xs" />
-                  <span>All</span>
-                </div>
-              </div>
-
-              <div
-                onClick={() => setMainTab("COMMISSION")}
-                className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "COMMISSION"
-                  ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                  }`}
-              >
-                <div className="flex items-center gap-2 text-xs">
-                  <DollarOutlined className="text-xs text-emerald-500" />
-                  <span>Commission</span>
-                </div>
-              </div>
-
-              <div
-                onClick={() => setMainTab("PENALTY")}
-                className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "PENALTY"
-                  ? "bg-rose-50/80 dark:bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                  }`}
-              >
-                <div className="flex items-center gap-2 text-xs">
-                  <WarningOutlined className="text-xs text-rose-500" />
-                  <span>Penalty</span>
-                </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">Each completed ride is charged</p>
+                <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{configRule(config)}</p>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* ─── Right Content Area ─────────────────────────────────────── */}
-        <div className="flex-grow flex flex-col min-w-0 relative h-full">
-          <div className="flex-grow flex flex-col p-3 overflow-hidden custom-scrollbar gap-2 pb-20">
-            {/* Status Cards Grid Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 px-0">
-              {stats.map((card, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base ${card.iconBg} ${card.iconColor} z-10 rounded-lg`}>
-                        {card.icon}
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        {card.title}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {card.value}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          {card.label}
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none ${card.iconColor}`}>
-                      {card.icon}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* FILTERS TOOLBAR */}
-            <div className="bg-white dark:bg-slate-800 py-1 px-2 rounded-sm border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 shadow-sm flex-shrink-0 dark-theme-select-override">
-              <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                  Status:
-                </span>
-                <Select
-                  placeholder="All Statuses"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  allowClear
-                  className="flex-1 text-xs premium-select-sidebar custom-driver-select min-w-0"
-                  options={[
-                    { value: "Success", label: "Success" },
-                    { value: "Failed", label: "Failed" },
-                    { value: "Pending", label: "Pending" },
-                    { value: "Initiated", label: "Initiated" },
-                    { value: "Reversed", label: "Reversed" },
-                  ]}
-                />
-              </div>
-
-              <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                  Date Range:
-                </span>
-                <DatePicker.RangePicker
-                  value={dateRange}
-                  onChange={setDateRange}
-                  className="flex-1 text-xs premium-range-picker-sidebar custom-picker-compact min-w-0"
-                  placeholder={["Start", "End"]}
-                />
-              </div>
-
-              {(statusFilter || dateRange) && (
-                <Button
-                  type="text"
-                  danger
-                  className="text-[11px] font-bold uppercase tracking-wider"
-                  onClick={() => {
-                    setStatusFilter(null);
-                    setDateRange(null);
-                  }}
-                >
-                  Clear
+            <div className="flex items-center gap-2">
+              {(lowCount > 0 || zeroCount > 0) && (
+                <Button size="small" onClick={() => navigate(`/ride-wallet/wallets?filter=${zeroCount > 0 ? "ZERO" : "LOW"}`)}>
+                  See low wallets
+                </Button>
+              )}
+              {canAdjust && (
+                <Button size="small" type="link" onClick={() => navigate("/ride-wallet/settings")}>
+                  Change rule
                 </Button>
               )}
             </div>
+          </div>
+        )}
 
-            {/* Table Container */}
-            <div className="flex-grow min-h-0 bg-white dark:bg-slate-800 border border-gray-100 dark:border-slate-700 overflow-hidden shadow-sm flex flex-col h-full">
-              <DeductionTable data={paginatedData} />
-            </div>
+        <section className="vd-card flex min-h-[420px] flex-1 flex-col overflow-hidden">
+          {/* Tabs */}
+          <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-gray-100 px-3 pt-3 dark:border-gray-800" role="tablist" aria-label="Kind of deduction">
+            {tabs.map((t) => {
+              const on = view === t.key;
+              return (
+                <Tooltip key={t.key} title={t.hint} mouseEnterDelay={0.5}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => {
+                      setView(t.key);
+                      setPage(1);
+                    }}
+                    className={`relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-3 text-[13px] transition-colors ${
+                      on ? "font-semibold text-brand-700 dark:text-brand-300" : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    }`}
+                  >
+                    {t.label}
+                    {counts[t.key] != null && (
+                      <span
+                        className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                          on ? "bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-200" : "bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400"
+                        }`}
+                      >
+                        {counts[t.key]!.toLocaleString("en-IN")}
+                      </span>
+                    )}
+                    {on && <span className="absolute -bottom-px left-2 right-2 h-[2px] rounded-full bg-brand-600 dark:bg-brand-400" />}
+                  </button>
+                </Tooltip>
+              );
+            })}
           </div>
 
-          {/* Sticky Bottom Pagination Bar */}
-          <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-              Showing {filteredData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-              {Math.min(currentPage * pageSize, filteredData.length)} of {filteredData.length} deductions
-            </span>
-            <Pagination
-              current={currentPage}
-              pageSize={pageSize}
-              total={filteredData.length}
-              onChange={(page, size) => {
-                setCurrentPage(page);
-                setPageSize(size);
+          {/* Toolbar */}
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+            <SearchInput value={search} onChange={setSearch} placeholder="Search driver, phone, T2D ID, reference…" className="w-full sm:w-[340px]" />
+            {search && (
+              <Button type="text" icon={<X size={14} />} onClick={() => setSearch("")}>
+                Clear
+              </Button>
+            )}
+            {pageShortfall > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
+                <AlertTriangle size={13} /> {inr(pageShortfall)} not collected on this page — those wallets ran dry mid-charge
+              </span>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1">
+            <Table
+              columns={view === "rides" ? rideColumns : manualColumns}
+              dataSource={rows}
+              rowKey="id"
+              loading={loading}
+              pagination={false}
+              tableLayout="fixed"
+              className="vd-table"
+              scroll={{ x: 860, y: "calc(100vh - 520px)" }}
+              onRow={(r) => ({
+                onClick: () => setSelected(r),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter") setSelected(r);
+                },
+                tabIndex: 0,
+                className: "cursor-pointer",
+              })}
+              locale={{
+                emptyText:
+                  failed === "error" ? (
+                    <EmptyState
+                      icon={<AlertTriangle size={20} />}
+                      title="Couldn't load deductions"
+                      description="The wallet service didn't respond."
+                      action={<Button onClick={refresh}>Try again</Button>}
+                    />
+                  ) : debounced ? (
+                    <EmptyState
+                      icon={<MinusCircle size={20} />}
+                      title="Nothing matches"
+                      description={`No ${view === "rides" ? "ride charges" : "manual adjustments"} for “${debounced}”.`}
+                      action={<Button onClick={() => setSearch("")}>Clear search</Button>}
+                    />
+                  ) : view === "rides" ? (
+                    <EmptyState icon={<WalletCards size={20} />} title="No ride charges yet" description="A charge appears here each time a driver completes a ride." />
+                  ) : (
+                    <EmptyState
+                      icon={<MinusCircle size={20} />}
+                      title="No manual adjustments"
+                      description="Deductions or top-ups made by admins will be listed here."
+                      action={canAdjust ? <Button onClick={() => setDeductOpen(true)}>Deduct from a driver</Button> : undefined}
+                    />
+                  ),
               }}
-              showSizeChanger
-              pageSizeOptions={["5", "10", "20", "50"]}
-              size="small"
             />
           </div>
-        </div>
+
+          {total > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-4 py-2.5 dark:border-gray-800">
+              <span className="text-[12px] text-gray-500 dark:text-gray-400">
+                {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total.toLocaleString("en-IN")}
+              </span>
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={total}
+                size="small"
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                onChange={(p, ps) => {
+                  setPage(ps !== pageSize ? 1 : p);
+                  setPageSize(ps);
+                }}
+              />
+            </div>
+          )}
+        </section>
       </div>
 
-      <style>{`
-        /* Filter input styling overrides to match dark mode search bar */
-        .custom-driver-select .ant-select-selector {
-          border-radius: 8px !important;
-          border-color: #cbd5e1 !important;
-          height: 34px !important;
-        }
-
-        .dark .dark-theme-select-override .custom-driver-select {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selector,
-        html.dark .dark-theme-select-override .ant-select-selector {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-item,
-        html.dark .dark-theme-select-override .ant-select-selection-item {
-          color: #f1f5f9 !important;
-          background-color: #1e293b !important;
-          border-color: #334155 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-placeholder,
-        html.dark .dark-theme-select-override .ant-select-selection-placeholder {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-arrow,
-        html.dark .dark-theme-select-override .ant-select-arrow {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-clear,
-        html.dark .dark-theme-select-override .ant-select-clear {
-          background-color: transparent !important;
-          color: #64748b !important;
-        }
-
-        /* Picker compact styling */
-        .custom-picker-compact.ant-picker {
-          border-radius: 8px !important;
-          border-color: #cbd5e1 !important;
-          padding: 4px 8px !important;
-          height: 34px !important;
-        }
-        .dark .custom-picker-compact.ant-picker {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-        }
-        .dark .custom-picker-compact.ant-picker .ant-picker-input > input {
-          color: #f1f5f9 !important;
-        }
-
-        /* Pagination sharp border-radius and style overrides */
-        .ant-pagination .ant-pagination-item,
-        .ant-pagination .ant-pagination-prev,
-        .ant-pagination .ant-pagination-next,
-        .ant-pagination .ant-pagination-options-size-changer .ant-select-selector {
-          border-radius: 0px !important;
-        }
-        .dark .ant-pagination-item a {
-          color: #cbd5e1 !important;
-        }
-        .dark .ant-pagination-item-active a {
-          color: #ffffff !important;
-        }
-        .dark .ant-pagination-prev .ant-pagination-item-link,
-        .dark .ant-pagination-next .ant-pagination-item-link {
-          color: #cbd5e1 !important;
-          background-color: #0f172a !important;
-          border-color: #334155 !important;
-        }
-        .dark .ant-pagination-item {
-          background-color: #0f172a !important;
-          border-color: #334155 !important;
-        }
-        .dark .ant-pagination-item-active {
-          background-color: #2563eb !important;
-          border-color: #2563eb !important;
-        }
-      `}</style>
+      <DeductionDetail row={selected} onClose={() => setSelected(null)} />
+      <ManualDeductionModal
+        open={deductOpen}
+        onClose={() => setDeductOpen(false)}
+        onDone={() => {
+          if (view !== "manual") setView("manual");
+          setPage(1);
+          refresh();
+        }}
+      />
     </div>
   );
 };

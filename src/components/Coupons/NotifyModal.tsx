@@ -1,304 +1,154 @@
-import React, { useState, useEffect } from "react";
-import { Modal, Select, Button, Space, Typography, message, Divider } from "antd";
-import {
-  SendOutlined,
-  UserOutlined,
-  TeamOutlined,
-  RiseOutlined,
-  FallOutlined,
-  InfoCircleOutlined,
-} from "@ant-design/icons";
-import { useDispatch, useSelector } from "react-redux";
-import { useHasPermission } from "../../hooks/usePermission";
-import { fetchCustomers } from "../../store/slices/customerSlice";
-import { fetchDrivers } from "../../store/slices/driverSlice";
-import type { RootState, AppDispatch } from "../../store";
+import React, { useEffect, useMemo, useState } from "react";
+import { Button, Modal, Select } from "antd";
+import { Mail, Send } from "lucide-react";
+import dayjs from "dayjs";
 import axiosIns from "../../api/axios";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
+import { fetchCustomers } from "../../store/slices/customerSlice";
+import type { Coupon } from "../../store/slices/couponSlice";
+import { useHasPermission } from "../../hooks/usePermission";
+import { messageApi } from "../../utilities/antdStaticHolder";
+import { Badge } from "../ui";
+import { NOTIFY_META, discountLabel } from "./couponUtils";
 
-const { Text, Title } = Typography;
-const { Option } = Select;
-
-interface NotifyModalProps {
-  visible: boolean;
-  onCancel: () => void;
-  coupon: any;
-  onSuccess: () => void;
+interface Props {
+  open: boolean;
+  coupon: Coupon | null;
+  onClose: () => void;
+  onSent: () => void;
 }
 
-const NotifyModal: React.FC<NotifyModalProps> = ({ visible, onCancel, coupon, onSuccess }) => {
-  const dispatch = useDispatch<AppDispatch>();
-  const { customers, loading: customersLoading } = useSelector(
-    (state: RootState) => state.customers,
-  );
-  const { drivers, loading: driversLoading } = useSelector((state: RootState) => state.drivers);
-  const [target, setTarget] = useState<string>("ALL");
-  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
+type Target = "ALL" | "TOP_RIDE" | "LOW_RIDE" | "SPECIFIC";
 
-  const isDriverPromotion = coupon.applicable_to === "DRIVER" || typeof coupon.id === "number";
-  const currentAudience = isDriverPromotion ? drivers : customers;
-  const currentLoading = isDriverPromotion ? driversLoading : customersLoading;
+// Thresholds come from system_config on the rider API; these are its defaults.
+const TARGETS: { key: Target; title: string; text: string }[] = [
+  { key: "ALL", title: "All riders", text: "Every active rider with an email" },
+  { key: "TOP_RIDE", title: "Frequent riders", text: "10 or more trips (default)" },
+  { key: "LOW_RIDE", title: "New or rare riders", text: "Fewer than 2 trips (default)" },
+  { key: "SPECIFIC", title: "Pick riders", text: "Only the riders you choose" },
+];
 
-  const canUpdate = useHasPermission(isDriverPromotion ? "promos" : "coupons", "update");
-  const hasDriversRead = useHasPermission("drivers", "read");
-  const hasCustomersRead = useHasPermission("customers", "read");
-  const { role } = useSelector((state: RootState) => state.auth);
-  const isSuperAdmin = role === "super_admin";
-  const isAllowed = isSuperAdmin || canUpdate;
+const NotifyModal: React.FC<Props> = ({ open, coupon, onClose, onSent }) => {
+  const dispatch = useAppDispatch();
+  const { customers, loading: customersLoading } = useAppSelector((s) => s.customers);
+  const canReadRiders = useHasPermission("customers", "read");
+  const [target, setTarget] = useState<Target>("ALL");
+  const [ids, setIds] = useState<string[]>([]);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (visible && target === "SPECIFIC") {
-      if (isDriverPromotion && drivers.length === 0 && (isSuperAdmin || hasDriversRead)) {
-        dispatch(fetchDrivers());
-      } else if (
-        !isDriverPromotion &&
-        customers.length === 0 &&
-        (isSuperAdmin || hasCustomersRead)
-      ) {
-        dispatch(fetchCustomers());
-      }
+    if (open) {
+      setTarget("ALL");
+      setIds([]);
     }
-  }, [
-    visible,
-    target,
-    customers.length,
-    drivers.length,
-    dispatch,
-    isDriverPromotion,
-    isSuperAdmin,
-    hasDriversRead,
-    hasCustomersRead,
-  ]);
+  }, [open]);
 
-  const handleSend = async () => {
-    if (target === "SPECIFIC" && selectedUserIds.length === 0) {
-      message.warning("Please select at least one specific user");
+  useEffect(() => {
+    if (open && target === "SPECIFIC" && canReadRiders && !customers.length) dispatch(fetchCustomers());
+  }, [open, target, canReadRiders, customers.length, dispatch]);
+
+  const options = useMemo(
+    () =>
+      customers
+        .filter((c) => !!c.email)
+        .map((c) => ({ value: c.id, label: `${c.full_name || "Unnamed rider"}${c.phone_number ? ` · ${c.phone_number}` : ""}`, search: `${c.full_name} ${c.phone_number} ${c.email}`.toLowerCase() })),
+    [customers],
+  );
+
+  if (!coupon) return null;
+  const last = coupon.notify_status && coupon.notify_status !== "NONE" ? NOTIFY_META[coupon.notify_status] : null;
+  const running = coupon.notify_status === "PENDING" || coupon.notify_status === "PROCESSING";
+
+  const send = async () => {
+    if (target === "SPECIFIC" && !ids.length) {
+      messageApi.warning("Pick at least one rider");
       return;
     }
-
-    setLoading(true);
+    setSending(true);
     try {
-      const endpoint = isDriverPromotion
-        ? `/api/promos/notify/${coupon.id}`
-        : `/api/coupons/notify/${coupon.id}`;
-
-      await axiosIns.post(endpoint, {
-        target,
-        [isDriverPromotion ? "driverIds" : "userIds"]: selectedUserIds,
-      });
-      message.success("Notification campaign queued successfully!");
-      onSuccess();
-      onCancel();
-    } catch (error: any) {
-      message.error(error.response?.data?.message || "Failed to trigger notification");
+      await axiosIns.post(`/api/coupons/notify/${coupon.id}`, { target, userIds: target === "SPECIFIC" ? ids : [] });
+      messageApi.success(`Email for ${coupon.code} queued`);
+      onSent();
+      onClose();
+    } catch {
+      // the global API error toast explains what went wrong
     } finally {
-      setLoading(false);
+      setSending(false);
     }
   };
 
   return (
     <Modal
+      open={open}
+      onCancel={onClose}
+      width={520}
+      className="vd-modal"
       title={
-        <Space>
-          <SendOutlined className="text-blue-500" />
-          <span>Email Notification Campaign {isAllowed ? "" : "(View Only)"}</span>
-        </Space>
+        <span className="flex items-center gap-2">
+          <Mail size={16} className="text-gray-400" />
+          Email riders about {coupon.code}
+        </span>
       }
-      open={visible}
-      onCancel={onCancel}
-      footer={[
-        <Button
-          key="cancel"
-          onClick={onCancel}
-          className="rounded-xl border-none text-slate-400 font-bold hover:text-slate-600 h-12 px-6"
-        >
-          {isAllowed ? "Cancel" : "Close"}
-        </Button>,
-        isAllowed && (
-          <Button
-            key="send"
-            type="primary"
-            icon={<SendOutlined />}
-            loading={loading}
-            onClick={handleSend}
-            className="!bg-gradient-to-r !from-indigo-600 !to-blue-500 border-none rounded-xl font-bold h-12 px-10 shadow-lg shadow-indigo-100 hover:scale-[1.02] transition-transform"
-          >
-            Dispatch Notification
+      footer={
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="primary" icon={<Send size={14} />} loading={sending} onClick={send} disabled={running}>
+            Send email
           </Button>
-        ),
-      ].filter(Boolean)}
-      width={650}
-      className="premium-modal"
+        </div>
+      }
     >
-      <div className="py-4">
-        {!isAllowed && (
-          <div className="mb-4 bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-[1.5rem] text-xs flex items-start gap-2 shadow-sm">
-            <InfoCircleOutlined className="text-amber-500 text-base mt-0.5 shrink-0" />
-            <div>
-              <span className="font-bold block mb-0.5">View-Only Access</span>
-              <span>
-                You do not have permission to trigger notification campaigns for this asset.
-                Selection options have been locked.
-              </span>
-            </div>
+      <div className="space-y-4">
+        <p className="text-[13px] text-gray-600 dark:text-gray-300">
+          Sends an email about <span className="font-semibold text-gray-900 dark:text-white">{discountLabel(coupon)}</span>. Riders without an email address are skipped, and nobody gets the same coupon email twice.
+        </p>
+
+        {last && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-[12px] text-gray-600 dark:bg-white/5 dark:text-gray-300">
+            <Badge tone={last.tone} dot>
+              {last.label}
+            </Badge>
+            {Number(coupon.notify_count) > 0 && <span>{Number(coupon.notify_count).toLocaleString("en-IN")} sent</span>}
+            {coupon.notify_sent_at && <span className="text-gray-400">· {dayjs(coupon.notify_sent_at).format("D MMM, h:mm A")}</span>}
+            {running && <span className="w-full text-amber-700 dark:text-amber-300">Wait for this email to finish before sending another.</span>}
           </div>
         )}
-        <div className="bg-gradient-to-br from-indigo-50 to-blue-50 p-6 rounded-[2rem] border border-blue-100 mb-8 relative overflow-hidden shadow-sm">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-blue-200/20 rounded-full translate-x-10 -translate-y-10" />
 
-          <Text className="text-indigo-400 text-[10px] uppercase tracking-tight font-black mb-3 block">
-            Campaign Promotion
-          </Text>
-          <div className="flex justify-between items-end relative z-10">
-            <div>
-              <Title
-                level={2}
-                className="!m-0 !text-indigo-900 font-mono tracking-wider !leading-none"
+        <div className="grid gap-2 sm:grid-cols-2">
+          {TARGETS.map((t) => {
+            const on = target === t.key;
+            const disabled = t.key === "SPECIFIC" && !canReadRiders;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                disabled={disabled}
+                onClick={() => setTarget(t.key)}
+                className={`rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  on ? "border-brand-500 bg-brand-50/60 dark:border-brand-400 dark:bg-brand-500/10" : "border-gray-200 hover:border-gray-300 dark:border-gray-700"
+                }`}
               >
-                {coupon?.code}
-              </Title>
-              <Text className="text-[11px] text-indigo-400 font-bold uppercase tracking-tight mt-1 block">
-                Active Ledger Asset
-              </Text>
-            </div>
-            <div
-              className={`px-4 py-2 rounded-2xl font-black text-xs shadow-lg shadow-indigo-100 ${
-                coupon?.discount_type === "PERCENTAGE"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-emerald-500 text-white"
-              }`}
-            >
-              {coupon?.discount_type === "PERCENTAGE"
-                ? `${coupon.discount_value}% OFF`
-                : `₹${coupon.discount_value} OFF`}
-            </div>
-          </div>
-        </div>
-
-        <div className="mb-8">
-          <Text className="text-slate-400 font-black text-[10px] uppercase tracking-widest mb-3 block px-1">
-            Select Audience
-          </Text>
-          <Select
-            className="w-full premium-select-large"
-            value={target}
-            onChange={(val) => setTarget(val)}
-            disabled={!isAllowed}
-            dropdownClassName="rounded-2xl overflow-hidden shadow-2xl border-slate-100"
-          >
-            <Option value="ALL">
-              <div className="flex items-center gap-2 py-1">
-                <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center text-blue-500">
-                  <TeamOutlined />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-700">All Active Users</div>
-                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-tight">
-                    All Active Platform {isDriverPromotion ? "Drivers" : "Users"}
-                  </div>
-                </div>
-              </div>
-            </Option>
-            <Option value="TOP_RIDE">
-              <div className="flex items-center gap-2 py-1">
-                <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-500">
-                  <RiseOutlined />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-700">
-                    Top Ride Users (High Loyalty)
-                  </div>
-                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-tight">
-                    High volume performers
-                  </div>
-                </div>
-              </div>
-            </Option>
-            <Option value="LOW_RIDE">
-              <div className="flex items-center gap-2 py-1">
-                <div className="w-8 h-8 rounded-xl bg-amber-50 flex items-center justify-center text-amber-500">
-                  <FallOutlined />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-700">Low Ride Users (Win-back)</div>
-                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-tight">
-                    Low activity segments
-                  </div>
-                </div>
-              </div>
-            </Option>
-            <Option value="SPECIFIC">
-              <div className="flex items-center gap-2 py-1">
-                <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-500">
-                  <UserOutlined />
-                </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-700">Specific User</div>
-                  <div className="text-[9px] text-slate-400 uppercase font-bold tracking-tight">
-                    Individual targeting
-                  </div>
-                </div>
-              </div>
-            </Option>
-          </Select>
+                <p className={`text-[13px] font-semibold ${on ? "text-brand-700 dark:text-brand-200" : "text-gray-900 dark:text-white"}`}>{t.title}</p>
+                <p className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">{disabled ? "Needs access to riders" : t.text}</p>
+              </button>
+            );
+          })}
         </div>
 
         {target === "SPECIFIC" && (
-          <div className="mb-8 animate-in fade-in slide-in-from-top-2 duration-500">
-            <Text className="text-slate-400 font-black text-[10px] uppercase tracking-widest mb-3 block px-1">
-              Identity Selection
-            </Text>
-            <Select
-              mode="multiple"
-              showSearch
-              placeholder={`Search ${isDriverPromotion ? "Driver" : "User"} identity...`}
-              className="w-full premium-select-large"
-              disabled={!isAllowed}
-              loading={currentLoading}
-              onChange={(val) => setSelectedUserIds(val)}
-              filterOption={(input, option) => {
-                const user = (currentAudience as any[]).find(
-                  (u) => (u.id || u.driver_id) === option?.key,
-                );
-                if (!user) return false;
-                const userName =
-                  user.full_name || `${user.first_name || ""} ${user.last_name || ""}`;
-                return (
-                  userName.toLowerCase().includes(input.toLowerCase()) ||
-                  user.email.toLowerCase().includes(input.toLowerCase())
-                );
-              }}
-            >
-              {currentAudience.map((user: any) => {
-                const userId = user.id || user.driver_id;
-                const userName =
-                  user.full_name || `${user.first_name || ""} ${user.last_name || ""}`;
-                return (
-                  <Option key={userId} value={userId}>
-                    <div className="flex items-center gap-2 py-1">
-                      <div className="w-8 h-8 rounded-full bg-slate-50 flex items-center justify-center text-slate-400 border border-slate-100">
-                        <UserOutlined />
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-slate-700">{userName}</div>
-                        <div className="text-[9px] text-slate-400 font-bold">{user.email}</div>
-                      </div>
-                    </div>
-                  </Option>
-                );
-              })}
-            </Select>
-          </div>
+          <Select
+            mode="multiple"
+            className="w-full"
+            placeholder="Search riders by name, phone or email"
+            loading={customersLoading}
+            value={ids}
+            onChange={setIds}
+            options={options}
+            filterOption={(input, opt) => !!opt?.search.includes(input.toLowerCase())}
+            maxTagCount="responsive"
+            notFoundContent={customersLoading ? "Loading riders…" : "No riders with an email found"}
+          />
         )}
-
-        <Divider className="my-6" />
-
-        <div className="text-xs text-gray-500 italic bg-gray-50 p-3 rounded-lg border border-gray-100">
-          <p className="m-0">
-            Note: Emails will be processed in batches by the background cron job every 5 minutes to
-            ensure delivery reliability.
-          </p>
-        </div>
       </div>
     </Modal>
   );

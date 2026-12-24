@@ -1,23 +1,61 @@
 import React, { useState, useEffect, useCallback } from "react";
+import { Pagination, Avatar, Table, Upload, message, Tooltip, DatePicker, Select, Button, Dropdown } from "antd";
+import type { ColumnsType } from "antd/es/table";
 import {
-  Pagination,
-  Avatar,
-  Table, Tag, Upload, message, Typography, Tooltip, DatePicker, Select, Button
-} from "antd";
-import {
-  UserOutlined,
-  CheckCircleFilled,
-  ExclamationCircleFilled,
-} from "@ant-design/icons";
-import { CheckCircle2, Clock, Download, FileSpreadsheet, RefreshCcw, RefreshCw, Upload as UploadIcon, Users, X } from "lucide-react";
-import { EmptyState, PageHeader, SearchInput, SegmentedTabs, StatCard } from "../components/ui";
+  ChevronDown,
+  Copy,
+  Download,
+  FileDown,
+  FileSpreadsheet,
+  MessageCircle,
+  Phone,
+  PhoneOff,
+  RefreshCcw,
+  RefreshCw,
+  Upload as UploadIcon,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { Badge, EmptyState, PageHeader, SearchInput, SegmentedTabs, StatCard, type Tone } from "../components/ui";
+import { initialsOf } from "../utils/initials";
 import * as XLSX from "xlsx";
 import axiosIns from "../api/axios";
 import dayjs from "dayjs";
 import { useHasPermission } from "../hooks/usePermission";
 
-const { Text } = Typography;
 const { RangePicker } = DatePicker;
+
+type SignupStage = "not_registered" | "in_progress" | "onboarded";
+
+/** Where an imported lead is in the driver signup funnel. */
+const signupStage = (d: { has_account?: boolean; is_onboarded?: boolean; onboarding_status?: string }): SignupStage => {
+  if (!d.has_account) return "not_registered";
+  if (d.is_onboarded || ["ACTIVE", "SUBSCRIPTION_ACTIVE"].includes(d.onboarding_status || "")) return "onboarded";
+  return "in_progress";
+};
+
+const ONBOARDING_LABEL: Record<string, { label: string; tone: Tone }> = {
+  PHONE_VERIFIED: { label: "Phone verified", tone: "sky" },
+  PROFILE_COMPLETED: { label: "Profile done", tone: "sky" },
+  ADDRESS_COMPLETED: { label: "Address done", tone: "sky" },
+  DOCS_SUBMITTED: { label: "Docs submitted", tone: "brand" },
+  DOCUMENTS_APPROVED: { label: "Docs approved", tone: "brand" },
+  DOCS_REJECTED: { label: "Docs rejected", tone: "red" },
+  ACTIVE: { label: "Onboarded", tone: "green" },
+  SUBSCRIPTION_ACTIVE: { label: "Onboarded", tone: "green" },
+};
+
+const LEAD_STATUS_TONE: Record<string, Tone> = {
+  active: "green",
+  verified: "green",
+  pending: "amber",
+  inactive: "gray",
+  suspended: "red",
+};
+
+const titleCase = (v: string) => v.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 
 interface DriverData {
   driver_name: string;
@@ -63,6 +101,7 @@ const DriverReconciliation: React.FC = () => {
   });
 
   const [currentView, setCurrentView] = useState<"all" | "active" | "verified" | "pending" | "inactive">("all");
+  const [signupFilter, setSignupFilter] = useState<SignupStage | "all">("all");
 
   const [pageSize, setPageSize] = useState(15);
   const [currentPage, setCurrentPage] = useState(1);
@@ -118,6 +157,10 @@ const DriverReconciliation: React.FC = () => {
       result = result.filter((d) => d.status?.toLowerCase() === currentView);
     }
 
+    if (signupFilter !== "all") {
+      result = result.filter((d) => signupStage(d) === signupFilter);
+    }
+
     if (filters.search) {
       const search = filters.search.toLowerCase();
       result = result.filter(
@@ -147,14 +190,53 @@ const DriverReconciliation: React.FC = () => {
     }
 
     setFilteredDrivers(result);
-  }, [drivers, filters, currentView]);
+  }, [drivers, filters, currentView, signupFilter]);
 
   const applyFilters = (values: Partial<Filters>) => {
     setFilters((prev) => ({ ...prev, ...values }));
+    setCurrentPage(1);
   };
 
   const hasActiveFilters =
-    filters.search || filters.status.length > 0 || filters.state.length > 0 || filters.joined_range;
+    filters.search || filters.status.length > 0 || filters.state.length > 0 || filters.joined_range || signupFilter !== "all";
+
+  const clearFilters = () => {
+    setFilters({ search: "", status: [], state: [], joined_range: null });
+    setSignupFilter("all");
+    setCurrentPage(1);
+  };
+
+  /** Export exactly what's on screen (all pages) — e.g. a calling list of leads who haven't signed up. */
+  const exportCurrentList = () => {
+    if (!filteredDrivers.length) {
+      message.info("Nothing to export for the current filters");
+      return;
+    }
+    const rows = filteredDrivers.map((d) => ({
+      "Driver Name": d.driver_name,
+      Phone: d.phone,
+      Email: d.mail,
+      Address: d.address,
+      Pincode: d.pincode,
+      District: d.district,
+      State: d.state,
+      "Lead Status": d.status,
+      Signup: { not_registered: "Not registered", in_progress: "In progress", onboarded: "Onboarded" }[signupStage(d)],
+      "Onboarding Step": d.has_account ? d.onboarding_status || "" : "",
+      "Joined Date": d.joined_date ? dayjs(d.joined_date).format("YYYY-MM-DD") : "",
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws["!cols"] = Object.keys(rows[0]).map(() => ({ wch: 20 }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Outreach");
+    XLSX.writeFile(wb, `Driver_Outreach_${dayjs().format("YYYYMMDD_HHmm")}.xlsx`);
+    message.success(`Exported ${rows.length} records`);
+  };
+
+  const copyPhone = (phone: string) => {
+    navigator.clipboard.writeText(phone);
+    message.success("Phone number copied");
+  };
 
   // Keyboard Shortcuts: Alt+E for Export, Alt+I for Import
   useEffect(() => {
@@ -261,170 +343,145 @@ const DriverReconciliation: React.FC = () => {
     return false;
   };
 
-  const columns = [
+  const columns: ColumnsType<DriverData> = [
     {
-      title: "Driver Name",
+      title: "Driver",
       dataIndex: "driver_name",
       key: "name",
-      width: 200,
-      render: (text: string, record: DriverData) => (
-        <div className="reconciliation-driver-wrapper">
-          <Avatar
-            icon={<UserOutlined />}
-            size={32}
-            className="driver-avatar"
-          >
-            {text?.charAt(0)}
+      width: 240,
+      fixed: "left",
+      render: (text: string, record) => (
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Avatar size={32} className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 !text-[12px] !font-semibold shrink-0">
+            {initialsOf(text)}
           </Avatar>
-          <div className="driver-name-wrapper">
-            <Text className="driver-name-text">
-              {text}
-            </Text>
-            <div className="driver-id-wrapper group/copy">
-              <Text className="driver-id-text">
-                {record.phone || "NEW"}
-              </Text>
-            </div>
+          <div className="min-w-0">
+            <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">{text || "Unnamed"}</p>
+            <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400 truncate">{record.mail || "No email"}</p>
           </div>
         </div>
       ),
     },
     {
-      title: "Contact Info",
-      key: "contact",
-      width: 160,
-      render: (_: any, record: DriverData) => (
-        <div className="flex flex-col gap-[0.125rem]">
-          <Text className="text-[13px] font-semibold text-[#475569] dark:text-[#cbd5e1]">
-            {record.phone}
-          </Text>
-          <Text className="text-[12px] font-black text-[#94a3b8] dark:text-[#64748b]">
-            {record.mail}
-          </Text>
-        </div>
-      ),
+      title: "Phone",
+      dataIndex: "phone",
+      key: "phone",
+      width: 190,
+      render: (phone: string) =>
+        phone ? (
+          <div className="flex items-center gap-1 group">
+            <span className="font-mono text-[12.5px] text-gray-800 dark:text-gray-200">{phone}</span>
+            <span className="flex items-center opacity-60 group-hover:opacity-100 transition-opacity">
+              <Tooltip title="Copy">
+                <button type="button" aria-label={`Copy ${phone}`} onClick={() => copyPhone(phone)} className="w-6 h-6 rounded flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800">
+                  <Copy size={12} />
+                </button>
+              </Tooltip>
+              <Tooltip title="Call">
+                <a href={`tel:${phone}`} aria-label={`Call ${phone}`} className="w-6 h-6 rounded flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800">
+                  <Phone size={12} />
+                </a>
+              </Tooltip>
+              <Tooltip title="WhatsApp">
+                <a
+                  href={`https://wa.me/${phone.replace(/\D/g, "").length === 10 ? "91" : ""}${phone.replace(/\D/g, "")}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`WhatsApp ${phone}`}
+                  className="w-6 h-6 rounded flex items-center justify-center text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                >
+                  <MessageCircle size={12} />
+                </a>
+              </Tooltip>
+            </span>
+          </div>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-[12px] text-gray-400">
+            <PhoneOff size={12} /> No phone
+          </span>
+        ),
     },
     {
       title: "Location",
       key: "location",
-      render: (_: any, record: DriverData) => (
-        <Tooltip
-          title={`${record.address}, ${record.district}, ${record.state}, ${record.pincode}`}
-        >
-          <div className="max-w-[200px] truncate text-[12px] text-slate-500 dark:text-slate-400">
-            {record.address}, {record.state}
-          </div>
-        </Tooltip>
-      ),
-    },
-    {
-      title: "District",
-      dataIndex: "district",
-      key: "district",
-      render: (text: string) => (
-        <Text className="text-[12px] text-slate-600 dark:text-slate-300 font-medium">{text}</Text>
-      ),
-    },
-    {
-      title: "Onboarding Status",
-      key: "onboarding",
-      render: (_: any, record: DriverData) => {
-        if (!record.has_account) {
-          return (
-            <Tag color="default" className="rounded-full px-3 text-[10px] font-bold uppercase">
-              Not Registered
-            </Tag>
-          );
-        }
-
-        const status = record.onboarding_status || "PHONE_VERIFIED";
-        let color = "cyan";
-
-        if (["ACTIVE", "SUBSCRIPTION_ACTIVE"].includes(status)) color = "green";
-        else if (["DOCUMENTS_APPROVED", "DOCS_SUBMITTED"].includes(status)) color = "blue";
-        else if (status === "DOCS_REJECTED") color = "red";
-        else if (["PROFILE_COMPLETED", "ADDRESS_COMPLETED"].includes(status)) color = "cyan";
-        else color = "geekblue";
-
+      width: 200,
+      render: (_, record) => {
+        const full = [record.address, record.district, record.state, record.pincode].filter(Boolean).join(", ");
         return (
-          <Tag
-            color={color}
-            className="rounded-full px-3 text-[10px] font-bold uppercase border-none"
-          >
-            {status.replace(/_/g, " ")}
-          </Tag>
+          <Tooltip title={full || undefined}>
+            <div className="min-w-0">
+              <p className="m-0 text-[12.5px] text-gray-800 dark:text-gray-200 truncate">{[record.district, record.state].filter(Boolean).join(", ") || "—"}</p>
+              <p className="m-0 text-[11.5px] text-gray-500 dark:text-gray-400 truncate">{record.pincode ? `PIN ${record.pincode}` : record.address}</p>
+            </div>
+          </Tooltip>
         );
       },
     },
     {
-      title: "Status",
+      title: "Signup",
+      key: "signup",
+      width: 170,
+      render: (_, record) => {
+        const stage = signupStage(record);
+        if (stage === "not_registered") return <Badge tone="gray">Not registered</Badge>;
+        const meta = ONBOARDING_LABEL[record.onboarding_status || "PHONE_VERIFIED"] || {
+          label: titleCase(record.onboarding_status || "In progress"),
+          tone: "sky" as Tone,
+        };
+        return (
+          <Badge tone={meta.tone} dot>
+            {meta.label}
+          </Badge>
+        );
+      },
+    },
+    {
+      title: "Lead status",
       dataIndex: "status",
       key: "status",
-      render: (status: string) => {
-        let color = "default";
-        let icon = null;
-        if (status?.toLowerCase() === "active" || status?.toLowerCase() === "verified") {
-          color = "success";
-          icon = <CheckCircleFilled />;
-        } else if (status?.toLowerCase() === "inactive" || status?.toLowerCase() === "suspended") {
-          color = "error";
-          icon = <ExclamationCircleFilled />;
-        } else if (status?.toLowerCase() === "pending") {
-          color = "processing";
-        }
-        return (
-          <Tag
-            icon={icon}
-            color={color}
-            className="rounded-full px-3 py-0.5 font-bold uppercase text-[10px]"
-          >
-            {status}
-          </Tag>
-        );
-      },
+      width: 120,
+      render: (status: string) => (status ? <Badge tone={LEAD_STATUS_TONE[status.toLowerCase()] || "gray"}>{titleCase(status)}</Badge> : <span className="text-gray-400">—</span>),
     },
     {
-      title: "Joined Date",
+      title: "Joined",
       dataIndex: "joined_date",
       key: "joined",
-      render: (date: string) => (
-        <Text className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
-          {date ? dayjs(date).format("MMM DD, YYYY") : "N/A"}
-        </Text>
-      ),
+      width: 120,
+      sorter: (a, b) => dayjs(a.joined_date || 0).valueOf() - dayjs(b.joined_date || 0).valueOf(),
+      render: (date: string) => <span className="text-[12.5px] text-gray-700 dark:text-gray-300">{date ? dayjs(date).format("D MMM YYYY") : "—"}</span>,
     },
     {
-      title: "Last Update",
+      title: "Updated",
       dataIndex: "updated_at",
       key: "updated",
-      render: (date: string) => (
-        <Text type="secondary" className="text-[11px]">
-          {date ? dayjs(date).format("DD/MM/YYYY") : "N/A"}
-        </Text>
-      ),
+      width: 120,
+      sorter: (a, b) => dayjs(a.updated_at || 0).valueOf() - dayjs(b.updated_at || 0).valueOf(),
+      render: (date: string) =>
+        date ? (
+          <Tooltip title={dayjs(date).format("D MMM YYYY, h:mm A")}>
+            <span className="text-[12px] text-gray-500 dark:text-gray-400">{dayjs(date).format("D MMM YYYY")}</span>
+          </Tooltip>
+        ) : (
+          <span className="text-gray-400">—</span>
+        ),
     },
   ];
 
   const countBy = (status: string) => drivers.filter((d) => d.status?.toLowerCase() === status).length;
+  const funnel = drivers.reduce(
+    (acc, d) => {
+      acc[signupStage(d)] += 1;
+      return acc;
+    },
+    { not_registered: 0, in_progress: 0, onboarded: 0 } as Record<SignupStage, number>,
+  );
+  const pct = (n: number) => (drivers.length ? Math.round((n / drivers.length) * 100) : 0);
+  const statsLoading = loading && drivers.length === 0;
   const rangeStart = filteredDrivers.length > 0 ? (currentPage - 1) * pageSize + 1 : 0;
   const rangeEnd = Math.min(currentPage * pageSize, filteredDrivers.length);
 
   return (
     <>
-      <style>
-        {`
-          .reconciliation-driver-wrapper { display: flex; align-items: center; gap: 0.625rem; }
-          .driver-avatar { flex-shrink: 0; background: #eef1fb; color: #263474; font-weight: 600; }
-          .dark .driver-avatar { background: rgba(63, 83, 173, 0.15); color: #8f9fdc; }
-          .driver-name-wrapper { display: flex; flex-direction: column; justify-content: center; gap: 0.125rem; min-width: 0; }
-          .driver-name-text { font-weight: 600; color: #111827; font-size: 13px; line-height: 1.2; }
-          .dark .driver-name-text { color: #f9fafb; }
-          .driver-id-wrapper { display: flex; align-items: center; gap: 0.375rem; }
-          .driver-id-text { font-size: 12px; font-family: ui-monospace, monospace; line-height: 1.2; color: #6b7280; }
-          .dark .driver-id-text { color: #9ca3af; }
-        `}
-      </style>
-
       <div className="vd-page">
         <PageHeader
           title="Driver outreach"
@@ -436,11 +493,21 @@ const DriverReconciliation: React.FC = () => {
           icon={<FileSpreadsheet size={20} />}
           actions={
             <>
-              <Tooltip title="Download the import template (Alt + E)">
-                <Button icon={<Download size={15} />} onClick={exportTemplate}>
-                  Template
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    { key: "list", icon: <FileDown size={14} />, label: `Export current list (${filteredDrivers.length})`, onClick: exportCurrentList },
+                    { key: "template", icon: <FileSpreadsheet size={14} />, label: "Download import template  ·  Alt+E", onClick: exportTemplate },
+                  ],
+                }}
+              >
+                <Button icon={<Download size={15} />}>
+                  <span className="inline-flex items-center gap-1">
+                    Export <ChevronDown size={13} />
+                  </span>
                 </Button>
-              </Tooltip>
+              </Dropdown>
               <Tooltip title={canCreate ? "Import a spreadsheet (Alt + I)" : "You don't have permission to import"}>
                 <span>
                   <Upload
@@ -458,7 +525,7 @@ const DriverReconciliation: React.FC = () => {
               </Tooltip>
               <Tooltip title={canUpdate ? "Match records with driver accounts" : "You don't have permission to sync"}>
                 <Button icon={<RefreshCcw size={15} className={syncing ? "animate-spin" : ""} />} onClick={handleSync} loading={syncing} disabled={!canUpdate}>
-                  Sync
+                  Sync accounts
                 </Button>
               </Tooltip>
               <Tooltip title="Reload">
@@ -469,16 +536,18 @@ const DriverReconciliation: React.FC = () => {
         />
 
         <div className="flex-1 min-h-0 flex flex-col gap-4 px-6 pb-5">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <StatCard label="Imported records" value={drivers.length} icon={<Users size={18} />} tone="brand" loading={loading && drivers.length === 0} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <StatCard label="Imported leads" value={drivers.length.toLocaleString("en-IN")} icon={<Users size={18} />} tone="brand" loading={statsLoading} hint="From uploaded sheets" />
             <StatCard
-              label="Active / verified"
-              value={drivers.filter((d) => ["active", "verified"].includes(d.status?.toLowerCase())).length}
-              icon={<CheckCircle2 size={18} />}
-              tone="green"
-              loading={loading && drivers.length === 0}
+              label="Not signed up yet"
+              value={funnel.not_registered.toLocaleString("en-IN")}
+              icon={<UserPlus size={18} />}
+              tone="amber"
+              loading={statsLoading}
+              hint={funnel.not_registered ? <button type="button" onClick={() => { setSignupFilter("not_registered"); setCurrentPage(1); }} className="p-0 border-0 bg-transparent cursor-pointer text-brand-600 dark:text-brand-300 hover:underline text-[12px]">Show calling list</button> : "Everyone has an account"}
             />
-            <StatCard label="Pending review" value={countBy("pending")} icon={<Clock size={18} />} tone="amber" loading={loading && drivers.length === 0} />
+            <StatCard label="Signing up" value={funnel.in_progress.toLocaleString("en-IN")} icon={<RefreshCcw size={18} />} tone="sky" loading={statsLoading} hint="Account created, onboarding open" />
+            <StatCard label="Onboarded" value={funnel.onboarded.toLocaleString("en-IN")} icon={<UserCheck size={18} />} tone="green" loading={statsLoading} hint={drivers.length ? `${pct(funnel.onboarded)}% conversion` : undefined} />
           </div>
 
           <section className="vd-card flex-1 min-h-[420px] flex flex-col overflow-hidden">
@@ -505,6 +574,21 @@ const DriverReconciliation: React.FC = () => {
               />
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <Select
+                  value={signupFilter}
+                  onChange={(v) => {
+                    setSignupFilter(v);
+                    setCurrentPage(1);
+                  }}
+                  className="min-w-[160px]"
+                  aria-label="Filter by signup progress"
+                  options={[
+                    { value: "all", label: "Any signup stage" },
+                    { value: "not_registered", label: `Not registered (${funnel.not_registered})` },
+                    { value: "in_progress", label: `Signing up (${funnel.in_progress})` },
+                    { value: "onboarded", label: `Onboarded (${funnel.onboarded})` },
+                  ]}
+                />
+                <Select
                   mode="multiple"
                   placeholder="State"
                   className="min-w-[150px]"
@@ -520,7 +604,7 @@ const DriverReconciliation: React.FC = () => {
                   onChange={(dates) => applyFilters({ joined_range: dates as [dayjs.Dayjs, dayjs.Dayjs] | null })}
                 />
                 {hasActiveFilters && (
-                  <Button type="text" icon={<X size={14} />} onClick={() => setFilters({ search: "", status: [], state: [], joined_range: null })}>
+                  <Button type="text" icon={<X size={14} />} onClick={clearFilters}>
                     Clear
                   </Button>
                 )}
@@ -535,10 +619,18 @@ const DriverReconciliation: React.FC = () => {
                 pagination={{ position: ["none"], current: currentPage, pageSize: pageSize }}
                 tableLayout="fixed"
                 className="vd-table"
-                scroll={{ x: 1200, y: "calc(100vh - 440px)" }}
+                scroll={{ x: 1160, y: "calc(100vh - 470px)" }}
+                size="middle"
                 rowKey={(record, index) => (record?.phone || index || 0).toString() + (index || 0)}
                 locale={{
-                  emptyText: (
+                  emptyText: hasActiveFilters && drivers.length ? (
+                    <EmptyState
+                      icon={<Users size={20} />}
+                      title="No records match these filters"
+                      description="Try a different search or clear the filters."
+                      action={<Button onClick={clearFilters}>Clear filters</Button>}
+                    />
+                  ) : (
                     <EmptyState
                       icon={<FileSpreadsheet size={20} />}
                       title="No outreach records"

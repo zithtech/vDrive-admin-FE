@@ -131,6 +131,7 @@ export function isDrivingTestStageDriver(driver: Driver): boolean {
 export function getDriverVerificationSummary(driver: Driver): DriverVerificationSummary {
   const onboarding = String(driver?.onboarding_status || "").toUpperCase();
   const isCompleted = isOnboardingCompleted(driver);
+  const isOfflineDriver = String(driver?.signup_source || "").toLowerCase() === "offline";
 
   // 1. Documents stage
   const docs = Array.isArray(driver?.documents) ? driver.documents : [];
@@ -210,7 +211,17 @@ export function getDriverVerificationSummary(driver: Driver): DriverVerification
     isCompleted;
 
   let videoKycStage: VerificationStageStatus;
-  if (isVkycVerified) {
+  if (isOfflineDriver && isCompleted && !driver?.video_kyc) {
+    videoKycStage = {
+      key: "videoKyc",
+      stepNumber: 2,
+      title: "Video KYC Verification",
+      shortTitle: "Video KYC",
+      label: "Offline Verified",
+      state: "verified",
+      detail: "Skipped (Offline)",
+    };
+  } else if (isVkycVerified) {
     videoKycStage = {
       key: "videoKyc",
       stepNumber: 2,
@@ -290,12 +301,22 @@ export function getDriverVerificationSummary(driver: Driver): DriverVerification
   // 3. Driving Test stage
   const testStatus = String(driver?.driving_test?.status || "").toUpperCase();
   const testDecision = String(driver?.driving_test?.admin_decision || "").toUpperCase();
-  const testScore = driver?.driving_test?.drive_score;
+  const testScore = driver?.driving_test?.score_override ?? driver?.driving_test?.drive_score;
   const scoreDetail =
     testScore !== null && testScore !== undefined ? `Score: ${testScore}/100` : undefined;
 
   let drivingTestStage: VerificationStageStatus;
-  if (testDecision === "APPROVED" || isCompleted) {
+  if (isOfflineDriver && isCompleted && !driver?.driving_test) {
+    drivingTestStage = {
+      key: "drivingTest",
+      stepNumber: 3,
+      title: "Driving Test Assessment",
+      shortTitle: "Drive Test",
+      label: "Offline Verified",
+      state: "verified",
+      detail: "Skipped (Offline)",
+    };
+  } else if (testDecision === "APPROVED" || isCompleted) {
     drivingTestStage = {
       key: "drivingTest",
       stepNumber: 3,
@@ -386,6 +407,9 @@ export function getDriverVerificationSummary(driver: Driver): DriverVerification
   if (driver?.status === "rejected" || onboarding === "REJECTED") {
     overallLabel = "Rejected";
     overallColor = "red";
+  } else if (isOfflineDriver && isCompleted) {
+    overallLabel = "Offline Onboarded";
+    overallColor = "green";
   } else if (isCompleted || allStagesVerified) {
     overallLabel = "All Stages Verified";
     overallColor = "green";

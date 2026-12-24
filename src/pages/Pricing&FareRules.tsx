@@ -1,429 +1,373 @@
-import React, { useEffect, useState } from "react";
-import * as XLSX from "xlsx";
-import { Button, Table, Space, Card, Tag, Modal, message } from "antd";
-import { DownloadOutlined, EyeOutlined, EditOutlined, LoadingOutlined } from "@ant-design/icons";
-import { IoAdd } from "react-icons/io5";
-import TitleBar from "../components/TitleBarCommon/TitleBar";
-import { useNavigate, useLocation, Outlet } from "react-router-dom";
-import { useAppDispatch, useAppSelector } from "../store/hooks";
-import {
-  fetchPricingFareRules,
-  fetchPricingFareRuleById,
-  setPage,
-  setPageSize,
-} from "../store/slices/pricingFareRulesSlice";
-import type { PricingFareRule } from "../store/slices/pricingFareRulesSlice";
+import React, { useCallback, useEffect, useState } from "react";
+import { Button, Dropdown, Table, Tooltip } from "antd";
+import type { MenuProps } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import PricingPreview from "../components/DriverPricing/PricingPreview";
-import type {
-  UserType,
-  RateCards,
-  TimeSlabs,
-  UserTimeSlots,
-} from "../components/DriverPricing/DriverTimeSlotsAndPricing";
-import dayjs from "dayjs";
+import { CircleDollarSign, Clock, Copy, History, MoreHorizontal, Pencil, Plus, Power, RefreshCw, Rocket, Trash2 } from "lucide-react";
+import { Outlet, useLocation } from "react-router-dom";
+import { Badge, EmptyState, Field, PageHeader, SectionCard } from "../components/ui";
 import { useHasPermission } from "../hooks/usePermission";
+import { messageApi, modalApi } from "../utilities/antdStaticHolder";
+import {
+  ridePricingApi,
+  type RidePricingAuditEntry,
+  type RidePricingConfig,
+  type RidePricingOverview,
+} from "../api/ridePricingApi";
+import LegacyPricingSection from "../components/RidePricing/LegacyPricingSection";
+import FareCalculator from "../components/RidePricing/FareCalculator";
+import PricingVersionDrawer from "../components/RidePricing/PricingVersionDrawer";
+import PricingSystemSwitch from "../components/RidePricing/PricingSystemSwitch";
+import { AUDIT_LABEL, STATUS_LABEL, formatDate, rupees } from "../components/RidePricing/ridePricingUtils";
 
-const emptyByType = <T,>(): Record<UserType, T[]> => ({
-  "normal-driver": [],
-  "premium-driver": [],
-  "elite-driver": [],
-});
-
-const toRateCards = (rule: any): RateCards => {
-  const c: RateCards = {
-    "normal-driver": { perHourRate: 0, perKmRate: 0, freeKm: 0, minimumFare: 0 },
-    "premium-driver": { perHourRate: 0, perKmRate: 0, freeKm: 0, minimumFare: 0 },
-    "elite-driver": { perHourRate: 0, perKmRate: 0, freeKm: 0, minimumFare: 0 },
-  };
-  (rule.rate_cards ?? []).forEach((x: any) => {
-    const t = x.driver_types as UserType;
-    if (c[t])
-      c[t] = {
-        perHourRate: Number(x.per_hour_rate),
-        perKmRate: Number(x.per_km_rate),
-        freeKm: Number(x.free_km),
-        minimumFare: Number(x.minimum_fare),
-      };
-  });
-  return c;
-};
-
-const toTimeSlabs = (rule: any): TimeSlabs => {
-  const s = emptyByType<any>() as TimeSlabs;
-  (rule.time_slabs ?? [])
-    .slice()
-    .sort((a: any, b: any) => a.from_hours - b.from_hours)
-    .forEach((x: any, i: number) => {
-      const t = x.driver_types as UserType;
-      if (s[t]) s[t].push({ uid: i + 1, fromHours: Number(x.from_hours), perHourRate: Number(x.per_hour_rate) });
-    });
-  return s;
-};
-
-const toTimeSlots = (rule: any): UserTimeSlots => {
-  const s = emptyByType<any>() as UserTimeSlots;
-  (rule.time_slots ?? []).forEach((x: any, i: number) => {
-    const t = x.driver_types as UserType;
-    if (s[t])
-      s[t].push({
-        id: i + 1,
-        day: x.day,
-        timeRange: [dayjs(x.from_time, "HH:mm:ss"), dayjs(x.to_time, "HH:mm:ss")],
-        perKmRate: Number(x.per_km_rate),
-        perHourRate: Number(x.per_hour_rate),
-      });
-  });
-  return s;
-};
+const perMin = (c: RidePricingConfig) => rupees(Math.round(c.per_minute_rate_paise ?? c.hourly_rate_paise / 60));
+const haltText = (c: RidePricingConfig) => (c.day_halt_enabled ? `${rupees(c.day_halt_amount_paise)} per halt` : "Off");
 
 const PricingAndFareRules: React.FC = () => {
   const location = useLocation();
-  const navigate = useNavigate();
-  const dispatch = useAppDispatch();
-  const [previewRule, setPreviewRule] = useState<PricingFareRule | null>(null);
-  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const canCreate = useHasPermission("pricing", "create");
+  const canUpdate = useHasPermission("pricing", "update");
+  const canDelete = useHasPermission("pricing", "delete");
+  const canManage = useHasPermission("pricing", "manage");
 
-  const canCreatePricing = useHasPermission("pricing", "create");
-  const canUpdatePricing = useHasPermission("pricing", "update");
+  const [overview, setOverview] = useState<RidePricingOverview | null>(null);
+  const [versions, setVersions] = useState<RidePricingConfig[]>([]);
+  const [history, setHistory] = useState<RidePricingAuditEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showHistory, setShowHistory] = useState(false);
+  const [drawer, setDrawer] = useState<{ open: boolean; editing?: RidePricingConfig | null; copyFrom?: RidePricingConfig | null }>({
+    open: false,
+  });
 
-  // Redux state
-  const { fareRules, isLoading, total, currentPage, pageSize } = useAppSelector(
-    (state) => state.pricingFareRules,
-  );
-
-  // Fetch data on mount
-  useEffect(() => {
-    dispatch(
-      fetchPricingFareRules({
-        page: currentPage,
-        limit: pageSize,
-        include_time_slots: true,
-      }),
-    );
-
-    return () => {
-      // dispatch(clearFareRules());
-    };
-  }, [dispatch, currentPage, pageSize]);
-
-  // Handle pagination change
-  const handleTableChange = (pagination: any) => {
-    if (pagination.current !== currentPage) {
-      dispatch(setPage(pagination.current));
-    }
-    if (pagination.pageSize !== pageSize) {
-      dispatch(setPageSize(pagination.pageSize));
-    }
-  };
-
-  const handleEdit = (record: PricingFareRule) => {
-    navigate(`/PricingAndFareRules/pricing/${record.id}`);
-  };
-
-  const handleView = async (record: PricingFareRule) => {
-    // Fetch full rule (rate cards + slabs + slots are only on the detail endpoint)
+  const load = useCallback(async () => {
+    setLoading(true);
     try {
-      const full = await dispatch(fetchPricingFareRuleById(record.id)).unwrap();
-      setPreviewRule(full as PricingFareRule);
+      const [ov, list, hist] = await Promise.all([ridePricingApi.overview(), ridePricingApi.list(1, 100), ridePricingApi.history(50)]);
+      setOverview(ov);
+      setVersions(list.data);
+      setHistory(hist);
     } catch {
-      setPreviewRule(record);
+      // interceptor shows the error
+    } finally {
+      setLoading(false);
     }
-    setIsPreviewOpen(true);
-  };
+  }, []);
 
-  const exportData = () => {
-    return fareRules.map((rule) => ({
-      Country: "India",
-      State: rule.state_name || "-",
-      District: rule.district_name || "All",
-      Area: rule.area_name || "All",
-      "Hotspot Name": rule.hotspot_name || "-",
-      "Is Hotspot": rule.is_hotspot ? "Yes" : "No",
-      "One-way Return %": `${Number(rule.one_way_return_pct || 0).toFixed(0)}%`,
-      "Night %": `${Number(rule.night_charge_pct || 0).toFixed(0)}%`,
-    }));
-  };
+  useEffect(() => {
+    if (location.pathname === "/PricingAndFareRules") load();
+  }, [load, location.pathname]);
 
-  const exportCSV = () => {
-    if (fareRules.length === 0) {
-      message.warning("No data to export");
-      return;
+  const active = overview?.active ?? null;
+  const legacyOn = overview ? overview.legacy.enabled : true;
+
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      messageApi.success(ok);
+      await load();
+    } catch {
+      // interceptor shows the error
     }
-    const data = exportData();
-    const ws = XLSX.utils.json_to_sheet(data);
-    const csv = XLSX.utils.sheet_to_csv(ws);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute("download", `Pricing_Rules_${dayjs().format("YYYYMMDD")}.csv`);
-    link.style.visibility = "hidden";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    message.success("CSV exported successfully!");
   };
 
-  const exportExcel = () => {
-    if (fareRules.length === 0) {
-      message.warning("No data to export");
-      return;
-    }
-    const data = exportData();
-    const ws = XLSX.utils.json_to_sheet(data);
-    const wscols = Object.keys(data[0] || {}).map(() => ({ wch: 15 }));
-    ws["!cols"] = wscols;
-    
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Pricing Rules");
-    XLSX.writeFile(wb, `Pricing_Rules_${dayjs().format("YYYYMMDD")}.xlsx`);
-    message.success("Excel exported successfully!");
-  };
+  const confirmActivate = (c: RidePricingConfig) =>
+    modalApi.confirm({
+      title: `Make v${c.version} live?`,
+      icon: <Rocket size={20} className="text-brand-600 mr-2" />,
+      okText: "Make live",
+      content: (
+        <div className="text-[13px] space-y-2">
+          <p className="m-0">
+            New bookings will be priced at <b>{rupees(c.hourly_rate_paise)}/hour</b> ({perMin(c)}/min, charged per second), pickup allowance{" "}
+            <b>{rupees(c.pickup_rate_paise_per_min)}/min</b> of estimated pickup time, day halt <b>{haltText(c)}</b>.
+          </p>
+          <p className="m-0 text-gray-500">
+            {active ? `v${active.version} will become inactive. ` : "Legacy distance-based pricing will be switched off (kept, not deleted). "}
+            Rides already booked keep the pricing they were booked with.
+          </p>
+        </div>
+      ),
+      onOk: () => run(() => ridePricingApi.activate(c.id), `v${c.version} is now live`),
+    });
 
-  // Column definitions
-  const columns: ColumnsType<PricingFareRule> = [
+  const confirmDeactivate = (c: RidePricingConfig) =>
+    modalApi.confirm({
+      title: `Take v${c.version} off?`,
+      okText: "Take off and use legacy pricing",
+      okButtonProps: { danger: true },
+      content: (
+        <p className="m-0 text-[13px]">
+          New bookings will go back to the legacy distance-based pricing until another version is made live. Rides already booked on v
+          {c.version} keep their pricing.
+        </p>
+      ),
+      onOk: () => run(() => ridePricingApi.deactivate(c.id), `v${c.version} taken off. Legacy pricing is live again.`),
+    });
+
+  const confirmDelete = (c: RidePricingConfig) =>
+    modalApi.confirm({
+      title: `Delete draft v${c.version}?`,
+      okText: "Delete draft",
+      okButtonProps: { danger: true },
+      content: <p className="m-0 text-[13px]">This draft was never live, so no ride uses it.</p>,
+      onOk: () => run(() => ridePricingApi.remove(c.id), `Draft v${c.version} deleted`),
+    });
+
+  const columns: ColumnsType<RidePricingConfig> = [
     {
-      title: "Country",
-      dataIndex: "country_id", // Should probably resolve name
-      key: "country_name",
-      width: 120,
-      render: () => "India", // Placeholder
-    },
-    {
-      title: "State",
-      dataIndex: "state_id", // Should probably resolve name
-      key: "state_name",
-      width: 120,
-      render: (_, record) => record.state_name, // Placeholder
-    },
-    {
-      title: "District", // Updated label based on schema confusion
-      dataIndex: "district_name", // Displaying City Name for "District" column
-      key: "district_name",
-      width: 150,
-      ellipsis: true,
-      render: (_, record) => record.district_name || "All",
-    },
-    {
-      title: "Area",
-      dataIndex: "area_name", // Displaying Area Name
-      key: "area_name",
-      width: 150,
-      ellipsis: true,
-      render: (text) => text || "All",
-    },
-    {
-      title: "Hotspot Name",
-      dataIndex: "hotspot_name",
-      key: "hotspot_name",
-      width: 150,
-      ellipsis: true,
-      render: (text) => text || "-",
-    },
-    {
-      title: "Is Hotspot",
-      dataIndex: "is_hotspot",
-      key: "is_hotspot",
-      width: 120,
-      align: "center",
-      render: (value: boolean) => (
-        <Tag color={value ? "blue" : "default"}>{value ? "Yes" : "No"}</Tag>
+      title: "Version",
+      key: "version",
+      width: 220,
+      render: (_, c) => (
+        <div className="min-w-0">
+          <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-100 truncate">
+            v{c.version} · {c.name}
+          </p>
+          {c.notes && <p className="m-0 text-[11.5px] text-gray-500 truncate">{c.notes}</p>}
+        </div>
       ),
     },
     {
-      title: "One-way Return",
-      dataIndex: "one_way_return_pct",
-      key: "one_way_return_pct",
-      width: 120,
-      align: "right",
-      render: (value: number | string) => `${Number(value || 0).toFixed(0)}%`,
-    },
-    {
-      title: "Night %",
-      dataIndex: "night_charge_pct",
-      key: "night_charge_pct",
+      title: "Status",
+      dataIndex: "status",
       width: 100,
-      align: "right",
-      render: (value: number | string) => `${Number(value || 0).toFixed(0)}%`,
+      render: (s: RidePricingConfig["status"]) => (
+        <Badge tone={STATUS_LABEL[s].tone} dot>
+          {STATUS_LABEL[s].label}
+        </Badge>
+      ),
     },
     {
-      title: "Actions",
+      title: "Ride rate",
+      key: "rate",
+      width: 140,
+      render: (_, c) => (
+        <span className="tabular-nums">
+          {rupees(c.hourly_rate_paise)}/hr <span className="text-gray-400">· {perMin(c)}/min</span>
+        </span>
+      ),
+    },
+    { title: "Pickup", key: "pickup", width: 110, render: (_, c) => <span className="tabular-nums">{rupees(c.pickup_rate_paise_per_min)}/min</span> },
+    { title: "Day halt", key: "halt", width: 130, render: (_, c) => <span className="tabular-nums">{haltText(c)}</span> },
+    {
+      title: "Live period",
+      key: "period",
+      width: 220,
+      render: (_, c) =>
+        c.effective_from ? (
+          <span className="text-[12px] text-gray-600 dark:text-gray-300">
+            {formatDate(c.effective_from)} → {c.effective_until ? formatDate(c.effective_until) : "now"}
+          </span>
+        ) : (
+          <span className="text-[12px] text-gray-400">Never live</span>
+        ),
+    },
+    {
+      title: "Created",
+      key: "created",
+      width: 160,
+      render: (_, c) => (
+        <div className="text-[12px]">
+          <p className="m-0 text-gray-700 dark:text-gray-300">{c.created_by_name || "—"}</p>
+          <p className="m-0 text-gray-400">{formatDate(c.created_at)}</p>
+        </div>
+      ),
+    },
+    {
+      title: "",
       key: "actions",
       width: 150,
       fixed: "right",
-      render: (_, record) => (
-        <Space size="small">
-          <Button
-            type="text"
-            size="small"
-            icon={<EyeOutlined />}
-            onClick={() => handleView(record)}
-          >
-            View
-          </Button>
-          {canUpdatePricing && (
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              onClick={() => handleEdit(record)}
-            >
+      render: (_, c) => {
+        const primary =
+          c.status === "DRAFT" && canUpdate ? (
+            <Button size="small" icon={<Pencil size={13} />} onClick={() => setDrawer({ open: true, editing: c })}>
               Edit
             </Button>
-          )}
-        </Space>
-      ),
+          ) : null;
+        const items = [
+          c.status !== "ACTIVE" && canManage && { key: "live", icon: <Rocket size={14} />, label: "Make live", onClick: () => confirmActivate(c) },
+          c.status === "ACTIVE" && canManage && { key: "off", icon: <Power size={14} />, label: "Take off", danger: true, onClick: () => confirmDeactivate(c) },
+          canCreate && { key: "copy", icon: <Copy size={14} />, label: "New version from this", onClick: () => setDrawer({ open: true, copyFrom: c }) },
+          c.status === "DRAFT" && canDelete && { key: "del", icon: <Trash2 size={14} />, label: "Delete draft", danger: true, onClick: () => confirmDelete(c) },
+        ].filter(Boolean) as NonNullable<MenuProps["items"]>;
+        return (
+          <div className="flex items-center justify-end gap-1">
+            {primary}
+            {items.length > 0 && (
+              <Dropdown menu={{ items }} trigger={["click"]}>
+                <Button size="small" type="text" aria-label="More actions" icon={<MoreHorizontal size={16} />} />
+              </Dropdown>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
-  if (location.pathname !== "/PricingAndFareRules") {
-    return <Outlet />;
-  }
+  if (location.pathname !== "/PricingAndFareRules") return <Outlet />;
 
   return (
-    <TitleBar
-      title="Driver Price Management"
-      description="Advanced admin interface for pricing control"
-      extraContent={
-        <div className="flex items-center gap-2">
-          {canCreatePricing && (
-            <div>
-              <Button
-                type="primary"
-                icon={<IoAdd />}
-                onClick={() => navigate("/PricingAndFareRules/pricing")}
-              >
-                Add Pricing
+    <div className="vd-page vd-page--scroll">
+      <PageHeader
+        title="Ride pricing"
+        description="Switch between the new time-based pricing and the old distance-based pricing"
+        icon={<CircleDollarSign size={20} />}
+        actions={
+          <>
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={load} />
+            </Tooltip>
+            {canCreate && (
+              <Button type="primary" icon={<Plus size={15} />} onClick={() => setDrawer({ open: true, copyFrom: active })}>
+                New version
               </Button>
-            </div>
-          )}
+            )}
+          </>
+        }
+      />
+
+      <div className="px-4 md:px-6 pb-6 space-y-4">
+        {/* The switch: which pricing system new bookings use (one live at a time, both kept) */}
+        <PricingSystemSwitch overview={overview} versions={versions} canManage={canManage} onSwitched={load} />
+
+        {/* Old pricing: kept separately on top; still editable while off so it can be prepared for later */}
+        <LegacyPricingSection
+          enabled={legacyOn}
+          switchedAt={overview?.legacy.updated_at}
+          ruleCount={overview?.legacy.rule_count}
+          loading={!overview}
+        />
+
+        {/* Live time-based pricing */}
+        <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
+          <SectionCard
+            className="xl:col-span-3"
+            title={
+              <span className="flex items-center gap-2">
+                Live pricing
+                {active && (
+                  <Badge tone="green" dot>
+                    v{active.version} · Live
+                  </Badge>
+                )}
+              </span>
+            }
+            description={active ? `${active.name} · live since ${formatDate(active.effective_from)}` : undefined}
+            action={
+              active && canManage ? (
+                <Button size="small" danger icon={<Power size={13} />} onClick={() => confirmDeactivate(active)}>
+                  Take off
+                </Button>
+              ) : null
+            }
+          >
+            {active ? (
+              <dl className="m-0 grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-3">
+                <Field label="Ride rate" value={`${rupees(active.hourly_rate_paise)} per hour`} />
+                <Field label="Per minute" value={`${perMin(active)} · charged per second`} />
+                <Field label="Normal waiting" value="Included in ride time" />
+                <Field label="Pickup allowance" value={`${rupees(active.pickup_rate_paise_per_min)} per min`} />
+                <Field label="Pickup time used" value="Estimated, locked on driver accept" />
+                <Field label="Day halt" value={active.day_halt_enabled ? `${rupees(active.day_halt_amount_paise)} per approved halt` : "Off"} />
+                <Field label="Timer during halt" value="Paused" />
+                <Field label="Currency" value={active.currency} />
+                <Field label="Created by" value={active.created_by_name || undefined} />
+              </dl>
+            ) : (
+              <EmptyState
+                icon={<Clock size={20} />}
+                title={loading ? "Loading…" : "No time-based version is live yet"}
+                description={
+                  loading
+                    ? undefined
+                    : versions.some((v) => v.status === "DRAFT")
+                      ? "New bookings still use legacy pricing. Make a draft live from the list below."
+                      : "New bookings still use legacy pricing. Create a version (₹60/hour, ₹1/min pickup) and make it live."
+                }
+                action={
+                  !loading && canCreate && !versions.length ? (
+                    <Button type="primary" icon={<Plus size={15} />} onClick={() => setDrawer({ open: true })}>
+                      Create first version
+                    </Button>
+                  ) : undefined
+                }
+              />
+            )}
+          </SectionCard>
+
+          <SectionCard className="xl:col-span-2" title="Fare calculator" description={active ? `Uses live v${active.version}` : "Available once a version is live"}>
+            {active ? (
+              <FareCalculator configId={active.id} dayHaltEnabled={active.day_halt_enabled} />
+            ) : (
+              <p className="m-0 text-[12.5px] text-gray-400">Open a draft to try its rates before making it live.</p>
+            )}
+          </SectionCard>
         </div>
-      }
-    >
-      <style>{`
-        .premium-table-flat .ant-table-thead > tr > th {
-          background: #f8fafc !important;
-          color: #64748b !important;
-          font-weight: 700 !important;
-          text-transform: uppercase !important;
-          font-size: 10px !important;
-          letter-spacing: 0.05em !important;
-          border-bottom: 1px solid #f1f5f9 !important;
-          border-top: 1px solid #f1f5f9 !important;
-          padding: 10px 12px !important;
-        }
-        .premium-table-flat .ant-table-thead > tr > th::before {
-          display: block !important;
-          background-color: #e2e8f0 !important;
-          width: 1px !important;
-          height: 1.4em !important;
-          top: 50% !important;
-          transform: translateY(-50%) !important;
-        }
-        .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-          padding: 4px 12px !important;
-          border-bottom: 1px solid #f8fafc !important;
-        }
-        .dark .premium-table-flat .ant-table-thead > tr > th {
-          background: #0f172a !important;
-          color: #94a3b8 !important;
-          border-bottom: 1px solid #1e293b !important;
-        }
-        .dark .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-          border-bottom: 1px solid #1e293b !important;
-          color: #f1f5f9 !important;
-          background: #0f172a !important;
-        }
-        .dark .premium-table-flat .ant-table-cell-fix-left,
-        .dark .premium-table-flat .ant-table-cell-fix-right {
-          background: #0f172a !important;
-        }
-        .dark .premium-table-flat .ant-table-row:hover > td,
-        .dark .premium-table-flat .ant-table-row:hover > td.ant-table-cell-fix-left,
-        .dark .premium-table-flat .ant-table-row:hover > td.ant-table-cell-fix-right {
-          background: #1e293b !important;
-        }
-        .premium-table-flat .ant-table-row {
-          cursor: pointer;
-          transition: all 0.2s ease;
-        }
-        .premium-table-flat .ant-table {
-          background: transparent !important;
-        }
-      `}</style>
-      <div className="w-full h-full overflow-y-auto">
-        <Card
-          title="Pricing & Fare Rules"
-          extra={
-            <Space>
-              <Button icon={<DownloadOutlined />} onClick={exportCSV}>
-                CSV
-              </Button>
-              <Button icon={<DownloadOutlined />} onClick={exportExcel}>
-                Excel
-              </Button>
-            </Space>
-          }
+
+        {/* All versions */}
+        <SectionCard
+          title="Pricing versions"
+          description="A live version can't be edited. To change pricing, create a new version and make it live. Every ride keeps the version it was booked with."
+          bodyClassName="p-0"
         >
           <Table
-            className="premium-table-flat"
+            className="vd-table"
             columns={columns}
-            dataSource={fareRules}
-            loading={{
-              spinning: isLoading,
-              indicator: <LoadingOutlined style={{ fontSize: 48 }} spin />,
-              tip: "Loading pricing rules...",
-            }}
+            dataSource={versions}
             rowKey="id"
-            pagination={{
-              current: currentPage,
-              pageSize: pageSize,
-              total: total,
-              showSizeChanger: true,
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} items`,
-              pageSizeOptions: ["10", "20", "50", "100"],
-            }}
-            onChange={handleTableChange}
-            scroll={{ x: 1200 }}
+            loading={loading}
             size="middle"
+            pagination={false}
+            scroll={{ x: 1200 }}
+            locale={{ emptyText: <EmptyState title="No versions yet" description="Create the first time-based pricing version." /> }}
           />
-        </Card>
+        </SectionCard>
 
-        {/* Preview Modal */}
-        <Modal
-          title="Pricing Rule Preview"
-          open={isPreviewOpen}
-          onCancel={() => setIsPreviewOpen(false)}
-          footer={null}
-          width={800}
+        {/* Change log */}
+        <SectionCard
+          title={
+            <span className="flex items-center gap-2">
+              <History size={15} /> Change history
+            </span>
+          }
+          action={
+            <Button size="small" type="text" onClick={() => setShowHistory((s) => !s)}>
+              {showHistory ? "Hide" : `Show (${history.length})`}
+            </Button>
+          }
+          bodyClassName={showHistory ? "p-0" : "hidden"}
         >
-          {previewRule && (
-            <div className="max-h-[70vh] overflow-y-auto">
-              {/* Reuse existing Preview Component */}
-              <PricingPreview
-                country={previewRule.country_name || ""}
-                state={previewRule.state_name || ""}
-                district={previewRule.district_name || ""}
-                area={previewRule.area_name || ""}
-                pincode={previewRule.pincode || ""}
-                oneWayReturnPct={Number(previewRule.one_way_return_pct) || 0}
-                nightChargePct={Number(previewRule.night_charge_pct) || 0}
-                nightStart={dayjs(previewRule.night_start || "22:00:00", "HH:mm:ss")}
-                nightEnd={dayjs(previewRule.night_end || "06:00:00", "HH:mm:ss")}
-                outstationAllowancePerDay={Number(previewRule.outstation_allowance_per_day) || 0}
-                hotspotEnabled={previewRule.is_hotspot}
-                hotspotId={previewRule.hotspot_id || ""}
-                multiplier={Number(previewRule.multiplier || 1)}
-                rateCards={toRateCards(previewRule)}
-                timeSlabs={toTimeSlabs(previewRule)}
-                timeSlots={toTimeSlots(previewRule)}
-              />
-            </div>
-          )}
-        </Modal>
+          <ul className="m-0 p-0 list-none divide-y divide-gray-100 dark:divide-gray-800">
+            {history.length === 0 && <li className="px-4 py-3 text-[12.5px] text-gray-400">No changes yet.</li>}
+            {history.map((h) => {
+              const v = versions.find((x) => x.id === h.config_id);
+              return (
+                <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[12.5px]">
+                  <span className="text-gray-800 dark:text-gray-200">
+                    <b>{AUDIT_LABEL[h.action] ?? h.action}</b>
+                    {v && <span className="text-gray-500"> · v{v.version}</span>}
+                  </span>
+                  <span className="text-gray-500">
+                    {h.actor_name || "—"} · {formatDate(h.created_at)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </SectionCard>
       </div>
-    </TitleBar>
+
+      <PricingVersionDrawer
+        open={drawer.open}
+        editing={drawer.editing}
+        copyFrom={drawer.copyFrom}
+        onClose={() => setDrawer({ open: false })}
+        onSaved={() => {
+          setDrawer({ open: false });
+          load();
+        }}
+      />
+    </div>
   );
 };
 

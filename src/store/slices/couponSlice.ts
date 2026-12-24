@@ -7,8 +7,8 @@ export interface Coupon {
   discount_type: "PERCENTAGE" | "FIXED" | "FREE_RIDE";
   discount_value: number;
   min_ride_amount?: number;
-  max_discount_amount?: number;
-  usage_limit?: number;
+  max_discount_amount?: number | null;
+  usage_limit?: number | null;
   per_user_limit?: number;
   valid_from: string;
   valid_until: string;
@@ -39,11 +39,14 @@ const initialState: CouponState = {
   total: 0,
 };
 
+export const COUPON_LIST_PARAMS = { page: 1, limit: 500 };
+
 export const fetchCoupons = createAsyncThunk(
   "coupon/fetchCoupons",
   async (params: { page?: number; limit?: number } | undefined, { rejectWithValue }) => {
     try {
-      const response = await axiosIns.get("/api/coupons", { params });
+      // The API returns 10 rows unless asked for more, and every save refetches with no params.
+      const response = await axiosIns.get("/api/coupons", { params: params ?? COUPON_LIST_PARAMS });
       return response.data;
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.message || "Failed to fetch coupons");

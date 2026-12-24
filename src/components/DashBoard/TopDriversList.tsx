@@ -1,6 +1,9 @@
 import React from "react";
-import { Typography, Button, Avatar } from "antd";
-import { StarFilled, UserOutlined } from "@ant-design/icons";
+import { useNavigate } from "react-router-dom";
+import { Avatar } from "antd";
+import { Star, Trophy } from "lucide-react";
+import { EmptyState, SectionCard } from "../ui";
+import { initialsOf } from "../../utils/initials";
 
 interface TopDriver {
   id?: string;
@@ -16,40 +19,51 @@ interface TopDriversListProps {
 }
 
 const TopDriversList: React.FC<TopDriversListProps> = ({ drivers }) => {
-  const driverList = drivers && drivers.length > 0 ? drivers : [];
+  const navigate = useNavigate();
+  const list = drivers || [];
 
   return (
-    <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-gray-200 dark:border-slate-700 flex flex-col h-full">
-      <div className="flex justify-between items-center mb-1">
-        <Typography.Title level={5} className="!m-0 text-gray-800 dark:text-gray-200 font-bold text-sm">
-          Top Performing Drivers
-        </Typography.Title>
-        <Button type="primary" ghost className="rounded-md text-[10px] font-semibold px-2 py-0 h-6 border-blue-100 bg-blue-50 hover:bg-blue-100 text-blue-600">
-          View All
-        </Button>
-      </div>
-
-      <div className="flex flex-col flex-1 overflow-y-auto mt-1">
-        {driverList.length > 0 ? (
-          driverList.map((driver, idx) => (
-            <div key={driver.id || driver._id || idx} className="flex items-center py-1 border-b border-gray-50 dark:border-slate-700 last:border-0 hover:bg-gray-50/50 rounded-lg px-2 transition-colors cursor-pointer">
-              <span className="text-gray-400 font-medium w-4 text-xs">{idx + 1}</span>
-              <Avatar size={20} icon={<UserOutlined />} src={driver.profileImage || `https://api.dicebear.com/7.x/notionists/svg?seed=${driver.name}`} className="mr-2" />
-              <span className="font-semibold text-gray-700 dark:text-gray-200 flex-1 text-xs truncate pr-2">{driver.name}</span>
-              <div className="flex items-center w-12 gap-1 justify-end">
-                <span className="font-bold text-gray-800 dark:text-gray-100 text-xs">{driver.rating}</span>
-                <StarFilled className="text-yellow-400 text-[10px]" />
+    <SectionCard
+      title="Top drivers"
+      description="By completed rides"
+      className="flex-1 min-h-0 flex flex-col"
+      bodyClassName="flex-1 min-h-0 px-2 py-2 overflow-y-auto custom-scrollbar"
+      action={
+        <button
+          type="button"
+          onClick={() => navigate("/drivers")}
+          className="text-[12px] font-medium text-brand-600 dark:text-brand-300 hover:underline bg-transparent border-0 cursor-pointer"
+        >
+          View all
+        </button>
+      }
+    >
+      {list.length ? (
+        <ol className="m-0 p-0 list-none">
+          {list.map((d, idx) => (
+            <li
+              key={d.id || d._id || idx}
+              className="flex items-center gap-2.5 px-2 py-2 rounded-lg hover:bg-gray-50 dark:hover:bg-white/5 transition-colors"
+            >
+              <span className="w-4 text-[12px] font-semibold text-gray-400 tabular-nums text-center">{idx + 1}</span>
+              <Avatar size={28} src={d.profileImage || undefined} className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 !text-[11px] !font-semibold shrink-0">
+                {initialsOf(d.name)}
+              </Avatar>
+              <div className="flex-1 min-w-0">
+                <p className="m-0 text-[13px] font-medium text-gray-900 dark:text-gray-100 truncate">{d.name}</p>
+                <p className="m-0 text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">{Number(d.rides || 0).toLocaleString("en-IN")} rides</p>
               </div>
-              <span className="text-gray-500 text-[10px] font-medium w-16 text-right truncate">{driver.rides} Rides</span>
-            </div>
-          ))
-        ) : (
-          <div className="flex-1 flex items-center justify-center">
-            <span className="text-gray-400 text-xs">No driver data available</span>
-          </div>
-        )}
-      </div>
-    </div>
+              <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-gray-800 dark:text-gray-200 tabular-nums">
+                <Star size={12} className="text-amber-500 fill-amber-500" />
+                {d.rating ? Number(d.rating).toFixed(1) : "—"}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <EmptyState icon={<Trophy size={18} />} title="No ranked drivers yet" description="Drivers appear here once they complete rides." />
+      )}
+    </SectionCard>
   );
 };
 

@@ -61,7 +61,7 @@ const FullScreenLoader: React.FC<FullScreenLoaderProps> = ({ overlay = false, bl
         className="loader"
         style={{
           border: "8px solid #f3f3f3",
-          borderTop: "8px solid #1d2a5c",
+          borderTop: "8px solid #1e40af",
           borderRadius: "50%",
           width: 64,
           height: 64,

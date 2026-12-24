@@ -1,12 +1,9 @@
-import React, { useState, useCallback } from "react";
-import { Upload, Input, message, Spin } from "antd";
-import {
-  FileTextOutlined,
-  CloudUploadOutlined,
-  DeleteOutlined,
-  CheckCircleFilled,
-} from "@ant-design/icons";
+import React, { useState, useCallback, useRef } from "react";
+import { Input, message } from "antd";
+import { Camera, CarFront, CheckCircle2, CreditCard, IdCard, ImagePlus, Loader2, RefreshCw, Trash2, Fingerprint } from "lucide-react";
 import axiosIns from "../../api/axios";
+import { Badge } from "../ui";
+import { StepHeading } from "./FormBits";
 
 export interface DocumentItem {
   document_type: string;
@@ -27,125 +24,181 @@ interface Props {
   errors: Record<string, string>;
 }
 
-const DOCUMENT_CONFIGS = [
+interface DocumentConfig {
+  type: string;
+  label: string;
+  hasFrontBack: boolean;
+  icon: React.ReactNode;
+  numberLabel?: string;
+  numberPlaceholder?: string;
+  hint: string;
+  optional?: boolean;
+}
+
+const DOCUMENT_CONFIGS: DocumentConfig[] = [
   {
     type: "aadhaar_card",
-    label: "Aadhaar Card",
+    label: "Aadhaar card",
     hasFrontBack: true,
-    icon: "🆔",
-    color: "from-orange-500 to-amber-600",
-    shadow: "shadow-orange-500/25",
+    icon: <Fingerprint size={16} />,
+    numberLabel: "Aadhaar number",
+    numberPlaceholder: "1234 5678 9012",
+    hint: "Both sides, all four corners visible",
   },
   {
     type: "pan_card",
-    label: "PAN Card",
+    label: "PAN card",
     hasFrontBack: false,
-    icon: "💳",
-    color: "from-blue-500 to-cyan-600",
-    shadow: "shadow-blue-500/25",
+    icon: <CreditCard size={16} />,
+    numberLabel: "PAN",
+    numberPlaceholder: "ABCDE1234F",
+    hint: "Front side only",
   },
   {
     type: "driving_license",
-    label: "Driving License",
+    label: "Driving licence",
     hasFrontBack: true,
-    icon: "🪪",
-    color: "from-emerald-500 to-green-600",
-    shadow: "shadow-emerald-500/25",
+    icon: <IdCard size={16} />,
+    numberLabel: "Licence number",
+    numberPlaceholder: "TN01 20200012345",
+    hint: "Both sides; check the validity date",
   },
   {
     type: "profile_selfie",
-    label: "Profile Selfie",
+    label: "Profile photo",
     hasFrontBack: false,
-    icon: "📸",
-    color: "from-pink-500 to-rose-600",
-    shadow: "shadow-pink-500/25",
+    icon: <Camera size={16} />,
+    hint: "Clear face, plain background, no sunglasses",
   },
   {
     type: "rc_document",
-    label: "RC Document",
+    label: "Vehicle RC",
     hasFrontBack: false,
-    icon: "🚗",
-    color: "from-violet-500 to-purple-600",
-    shadow: "shadow-violet-500/25",
+    icon: <CarFront size={16} />,
+    numberLabel: "Registration number",
+    numberPlaceholder: "TN 01 AB 1234",
+    hint: "Only if the driver brings their own vehicle",
     optional: true,
   },
 ];
 
-const UploadCard: React.FC<{
+/** One image slot: empty drop zone, uploading, or preview with visible Replace / Remove. */
+const UploadSlot: React.FC<{
   label: string;
+  docLabel: string;
   imageUrl?: string;
   uploading: boolean;
   onUpload: (file: File) => void;
   onRemove: () => void;
-}> = ({ label, imageUrl, uploading, onUpload, onRemove }) => {
-  const handleBeforeUpload = (file: any) => {
-    const isImage = file.type.startsWith("image/");
-    if (!isImage) {
+  portrait?: boolean;
+}> = ({ label, docLabel, imageUrl, uploading, onUpload, onRemove, portrait }) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const accept = (file?: File | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
       message.error("Only image files are allowed");
-      return false;
+      return;
     }
-    const isLt5M = file.size / 1024 / 1024 < 5;
-    if (!isLt5M) {
+    if (file.size / 1024 / 1024 >= 5) {
       message.error("Image must be smaller than 5MB");
-      return false;
+      return;
     }
     onUpload(file);
-    return false; // prevent default upload
   };
+
+  const picker = (
+    <input
+      ref={inputRef}
+      type="file"
+      accept="image/*"
+      capture={portrait ? "user" : undefined}
+      className="sr-only"
+      tabIndex={-1}
+      aria-hidden
+      onChange={(e) => {
+        accept(e.target.files?.[0]);
+        e.target.value = "";
+      }}
+    />
+  );
+  const height = portrait ? "h-40" : "h-32";
 
   if (imageUrl) {
     return (
-      <div className="relative group rounded-xl overflow-hidden border-2 border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/20">
-        <img
-          src={imageUrl}
-          alt={label}
-          className="w-full h-36 object-cover"
-        />
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
+      <div className="rounded-lg border border-emerald-200 dark:border-emerald-500/30 overflow-hidden bg-white dark:bg-gray-900">
+        {picker}
+        <div className={`relative ${height} bg-gray-100 dark:bg-gray-950`}>
+          <img src={imageUrl} alt={`${docLabel} — ${label}`} className="w-full h-full object-contain" />
+          {uploading && (
+            <span className="absolute inset-0 flex items-center justify-center bg-white/70 dark:bg-black/50">
+              <Loader2 size={20} className="animate-spin text-brand-600" />
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 px-2 py-1.5 border-t border-gray-100 dark:border-gray-800">
+          <CheckCircle2 size={13} className="text-emerald-500 shrink-0" />
+          <span className="text-[11.5px] font-medium text-gray-700 dark:text-gray-300 flex-1 truncate">{label}</span>
           <button
-            onClick={onRemove}
-            className="w-9 h-9 rounded-full bg-white/90 text-rose-500 flex items-center justify-center hover:bg-rose-500 hover:text-white transition-all shadow-lg"
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            aria-label={`Replace ${docLabel} ${label}`}
+            className="w-7 h-7 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            <DeleteOutlined />
+            <RefreshCw size={13} />
           </button>
-        </div>
-        <div className="absolute top-2 right-2">
-          <CheckCircleFilled className="text-emerald-500 text-lg drop-shadow-md" />
-        </div>
-        <div className="px-3 py-2 bg-white/80 dark:bg-slate-800/80 backdrop-blur-sm">
-          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-            {label} ✓
-          </span>
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Remove ${docLabel} ${label}`}
+            className="w-7 h-7 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+          >
+            <Trash2 size={13} />
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <Upload.Dragger
-      beforeUpload={handleBeforeUpload}
-      showUploadList={false}
-      disabled={uploading}
-      className="!rounded-xl !border-dashed !border-2 !border-slate-300 dark:!border-slate-600 hover:!border-blue-400 dark:hover:!border-blue-500 !bg-slate-50/50 dark:!bg-slate-800/30 !transition-all"
-    >
-      <div className="flex flex-col items-center gap-2 py-3">
+    <>
+      {picker}
+      <button
+        type="button"
+        disabled={uploading}
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          accept(e.dataTransfer.files?.[0]);
+        }}
+        aria-label={`Upload ${docLabel} ${label}`}
+        className={`w-full ${height} rounded-lg border-2 border-dashed flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 ${
+          dragOver
+            ? "border-brand-400 bg-brand-50 dark:bg-brand-500/10"
+            : "border-gray-200 bg-gray-50 hover:border-brand-300 hover:bg-brand-50/50 dark:border-gray-700 dark:bg-white/[0.02] dark:hover:border-brand-500/50"
+        }`}
+      >
         {uploading ? (
-          <Spin />
+          <>
+            <Loader2 size={20} className="animate-spin text-brand-600" />
+            <span className="text-[11.5px] text-gray-500">Uploading…</span>
+          </>
         ) : (
           <>
-            <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-400">
-              <CloudUploadOutlined className="text-xl" />
-            </div>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {label}
-            </span>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500">
-              Click or drag to upload
-            </span>
+            <ImagePlus size={20} className="text-gray-400" />
+            <span className="text-[12px] font-medium text-gray-700 dark:text-gray-300">{label}</span>
+            <span className="text-[11px] text-gray-400">Click or drop · max 5 MB</span>
           </>
         )}
-      </div>
-    </Upload.Dragger>
+      </button>
+    </>
   );
 };
 
@@ -240,7 +293,7 @@ const DocumentUploadStep: React.FC<Props> = ({
         });
 
         onChange(updatedDocs);
-        message.success(`${side || "File"} uploaded successfully`);
+        message.success(`${side ? side[0].toUpperCase() + side.slice(1) : "Image"} uploaded`);
       } catch (err: any) {
         console.error("Upload error:", err);
         message.error(`Upload failed: ${err.message || "Unknown error"}`);
@@ -291,132 +344,125 @@ const DocumentUploadStep: React.FC<Props> = ({
     [documents, onChange],
   );
 
+  const isComplete = (config: DocumentConfig, doc?: DocumentItem) => {
+    if (!doc) return false;
+    const images = config.hasFrontBack ? !!(doc.frontUrl && doc.backUrl) : !!(doc.frontUrl || doc.document_url);
+    const number = !config.numberLabel || !!doc.document_number;
+    return images && number;
+  };
+  const required = DOCUMENT_CONFIGS.filter((c) => !c.optional);
+  const doneCount = required.filter((c) => isComplete(c, documents.find((d) => d.document_type === c.type))).length;
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center gap-3 pb-4 border-b border-gray-100 dark:border-gray-800">
-        <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-700 dark:text-brand-300">
-          <FileTextOutlined className="text-lg" />
-        </div>
-        <div>
-          <h3 className="!m-0 text-[16px] font-semibold text-gray-900 dark:text-gray-50">
-            Document Upload
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 m-0">
-            Upload the driver's identity and vehicle documents
-          </p>
-        </div>
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-3">
+        <StepHeading title="Documents" description="Photograph the originals in good light. Each image must be under 5 MB." />
+        <Badge tone={doneCount === required.length ? "green" : "amber"} dot>
+          {doneCount}/{required.length} required done
+        </Badge>
       </div>
 
-      {/* Document Cards */}
-      <div className="space-y-6">
+      <ul className="m-0 p-0 list-none space-y-3">
         {DOCUMENT_CONFIGS.map((config) => {
-          const doc = documents.find(
-            (d) => d.document_type === config.type,
-          );
+          const doc = documents.find((d) => d.document_type === config.type);
           const docError = errors[config.type];
+          const complete = isComplete(config, doc);
+          const numId = `ob-doc-${config.type}`;
+          const portrait = config.type === "profile_selfie";
 
           return (
-            <div
+            <li
               key={config.type}
-              className={`p-5 rounded-xl border ${
+              className={`rounded-xl border p-4 transition-colors ${
                 docError
-                  ? "border-rose-300 dark:border-rose-800 bg-rose-50/30 dark:bg-rose-900/10"
-                  : "border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900"
-              } transition-all`}
+                  ? "border-rose-300 bg-rose-50/40 dark:border-rose-500/40 dark:bg-rose-500/5"
+                  : complete
+                    ? "border-emerald-200 dark:border-emerald-500/25"
+                    : "border-gray-200 dark:border-gray-800"
+              }`}
             >
-              {/* Card Header */}
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-3">
-                  <div
-                    className="w-9 h-9 rounded-lg bg-brand-50 dark:bg-brand-500/15 flex items-center justify-center text-brand-700 dark:text-brand-300 text-sm"
-                  >
-                    {config.icon}
+              <div className="flex items-start gap-3 mb-3">
+                <span
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    complete
+                      ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+                      : "bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400"
+                  }`}
+                >
+                  {complete ? <CheckCircle2 size={16} /> : config.icon}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="!m-0 text-[13.5px] font-semibold text-gray-900 dark:text-gray-50">{config.label}</h4>
+                    {config.optional && <Badge tone="gray">Optional</Badge>}
                   </div>
-                  <div>
-                    <h4 className="!m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50">
-                      {config.label}
-                    </h4>
-                    <span className="text-[12px] text-gray-400">
-                      {config.optional ? "Optional" : "Required"}
-                    </span>
-                  </div>
+                  <p className="m-0 text-[11.5px] text-gray-500 dark:text-gray-400">{config.hint}</p>
                 </div>
                 {docError && (
-                  <span className="text-[10px] text-rose-500 font-semibold bg-rose-50 dark:bg-rose-900/30 px-2 py-1 rounded-full">
+                  <span role="alert" className="text-[11.5px] font-medium text-rose-600 dark:text-rose-400 text-right">
                     {docError}
                   </span>
                 )}
               </div>
 
-              {/* Document Number Input */}
-              {config.type !== "profile_selfie" && (
-                <div className="mb-4">
-                  <label className="text-[12px] font-medium text-gray-600 dark:text-gray-400 mb-1.5 block">
-                    Document Number
-                  </label>
-                  <Input
-                    size="middle"
-                    placeholder={`Enter ${config.label} number`}
-                    value={doc?.document_number || ""}
-                    onChange={(e) =>
-                      handleNumberChange(config.type, e.target.value)
-                    }
-                    className="rounded-lg"
-                  />
+              <div className={`grid gap-3 ${config.numberLabel ? "sm:grid-cols-[minmax(0,220px)_1fr]" : ""}`}>
+                {config.numberLabel && (
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={numId} className="text-[12px] font-medium text-gray-700 dark:text-gray-300">
+                      {config.numberLabel}
+                      {!config.optional && <span className="text-rose-500 ml-0.5" aria-hidden>*</span>}
+                    </label>
+                    <Input
+                      id={numId}
+                      placeholder={config.numberPlaceholder}
+                      value={doc?.document_number || ""}
+                      onChange={(e) => handleNumberChange(config.type, e.target.value.toUpperCase())}
+                      className="font-mono"
+                      status={docError && !doc?.document_number ? "error" : undefined}
+                    />
+                  </div>
+                )}
+                <div className={`grid gap-3 ${config.hasFrontBack ? "grid-cols-2" : portrait ? "grid-cols-1 max-w-[180px]" : "grid-cols-1 max-w-[260px]"}`}>
+                  {config.hasFrontBack ? (
+                    <>
+                      <UploadSlot
+                        label="Front"
+                        docLabel={config.label}
+                        imageUrl={doc?.previewFrontUrl || doc?.frontUrl}
+                        uploading={uploadingState[`${config.type}_front`] || false}
+                        onUpload={(file) => handleUpload(config.type, file, "front")}
+                        onRemove={() => handleRemove(config.type, "front")}
+                      />
+                      <UploadSlot
+                        label="Back"
+                        docLabel={config.label}
+                        imageUrl={doc?.previewBackUrl || doc?.backUrl}
+                        uploading={uploadingState[`${config.type}_back`] || false}
+                        onUpload={(file) => handleUpload(config.type, file, "back")}
+                        onRemove={() => handleRemove(config.type, "back")}
+                      />
+                    </>
+                  ) : (
+                    <UploadSlot
+                      label={portrait ? "Photo" : "Image"}
+                      docLabel={config.label}
+                      portrait={portrait}
+                      imageUrl={doc?.previewFrontUrl || doc?.frontUrl}
+                      uploading={uploadingState[`${config.type}_file`] || false}
+                      onUpload={(file) => handleUpload(config.type, file)}
+                      onRemove={() => handleRemove(config.type)}
+                    />
+                  )}
                 </div>
-              )}
-
-              {/* Upload Areas */}
-              {config.hasFrontBack ? (
-                <div className="grid grid-cols-2 gap-4">
-                  <UploadCard
-                    label="Front Side"
-                    imageUrl={doc?.previewFrontUrl || doc?.frontUrl}
-                    uploading={
-                      uploadingState[`${config.type}_front`] || false
-                    }
-                    onUpload={(file) =>
-                      handleUpload(config.type, file, "front")
-                    }
-                    onRemove={() => handleRemove(config.type, "front")}
-                  />
-                  <UploadCard
-                    label="Back Side"
-                    imageUrl={doc?.previewBackUrl || doc?.backUrl}
-                    uploading={
-                      uploadingState[`${config.type}_back`] || false
-                    }
-                    onUpload={(file) =>
-                      handleUpload(config.type, file, "back")
-                    }
-                    onRemove={() => handleRemove(config.type, "back")}
-                  />
-                </div>
-              ) : (
-                <div className="max-w-xs">
-                  <UploadCard
-                    label={
-                      config.type === "profile_selfie"
-                        ? "Take / Upload Photo"
-                        : "Upload Image"
-                    }
-                    imageUrl={doc?.previewFrontUrl || doc?.frontUrl}
-                    uploading={
-                      uploadingState[`${config.type}_file`] || false
-                    }
-                    onUpload={(file) => handleUpload(config.type, file)}
-                    onRemove={() => handleRemove(config.type)}
-                  />
-                </div>
-              )}
-            </div>
+              </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </div>
   );
 };
 
 export { DOCUMENT_CONFIGS };
+export type { DocumentConfig };
 export default DocumentUploadStep;

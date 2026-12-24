@@ -380,8 +380,8 @@ const CustomerTable = ({ data, isSuperAdmin = false, currentPage, pageSize, onPa
       <style>
         {`
           .customer-avatar-wrapper { display: flex; align-items: center; gap: 0.625rem; }
-          .customer-avatar { flex-shrink: 0; background: #eef1fb; color: #263474; font-weight: 600; }
-          .dark .customer-avatar { background: rgba(63, 83, 173, 0.15); color: #8f9fdc; }
+          .customer-avatar { flex-shrink: 0; background: #eff6ff; color: #1d4ed8; font-weight: 600; }
+          .dark .customer-avatar { background: rgba(59, 130, 246, 0.15); color: #93c5fd; }
           .customer-name-wrapper { display: flex; flex-direction: column; justify-content: center; gap: 0.125rem; min-width: 0; }
           .customer-name-text { font-weight: 600; color: #111827; font-size: 13px; line-height: 1.2; }
           .dark .customer-name-text { color: #f9fafb; }
@@ -408,15 +408,15 @@ const CustomerTable = ({ data, isSuperAdmin = false, currentPage, pageSize, onPa
           .customer-emergency-name { font-size: 13px; font-weight: 500; color: #1f2937; line-height: 1.25; }
           .dark .customer-emergency-name { color: #e5e7eb; }
           .customer-emergency-phone { font-size: 12px; color: #9ca3af; }
-          .customer-emergency-tag { cursor: pointer; font-size: 11px; font-weight: 600; margin: 0; border: none; border-radius: 9999px; padding: 0 0.5rem; background-color: #eef1fb; color: #2f408f; }
-          .dark .customer-emergency-tag { background-color: rgba(63, 83, 173, 0.15); color: #8f9fdc; }
+          .customer-emergency-tag { cursor: pointer; font-size: 11px; font-weight: 600; margin: 0; border: none; border-radius: 9999px; padding: 0 0.5rem; background-color: #eff6ff; color: #2563eb; }
+          .dark .customer-emergency-tag { background-color: rgba(59, 130, 246, 0.15); color: #93c5fd; }
           .customer-status-tag { margin: 0; border-radius: 9999px; padding: 1px 8px; font-weight: 600; font-size: 11px; text-transform: capitalize; }
           .customer-updated-date { font-size: 13px; color: #1f2937; }
           .dark .customer-updated-date { color: #e5e7eb; }
           .customer-updated-time { font-size: 12px; color: #9ca3af; }
           .customer-action-view { color: #6b7280; }
-          .customer-action-view:hover { color: #2f408f; }
-          .dark .customer-action-view:hover { color: #8f9fdc; }
+          .customer-action-view:hover { color: #2563eb; }
+          .dark .customer-action-view:hover { color: #93c5fd; }
           .customer-action-ellipsis { color: #9ca3af; font-size: 16px; }
           .customer-action-ellipsis:hover { color: #374151; }
           .dark .customer-action-ellipsis:hover { color: #f3f4f6; }

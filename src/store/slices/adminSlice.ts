@@ -74,7 +74,7 @@ export const updateAdminUser = createAsyncThunk(
       data: {
         name?: string;
         email?: string;
-        contact?: string;
+        contact?: string | null;
         role?: string;
         role_id?: string;
       };
@@ -86,6 +86,19 @@ export const updateAdminUser = createAsyncThunk(
       return response.data.data as AdminUser;
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.message || "Failed to update admin user");
+    }
+  },
+);
+
+/** Set another admin's password (PUT /api/admin-users/:id/password). */
+export const setAdminPassword = createAsyncThunk(
+  "admin/setAdminPassword",
+  async ({ id, password }: { id: string; password: string }, { rejectWithValue }) => {
+    try {
+      await axiosIns.put(`/api/admin-users/${id}/password`, { password });
+      return id;
+    } catch (error: any) {
+      return rejectWithValue(error.response?.data?.message || "Failed to update password");
     }
   },
 );

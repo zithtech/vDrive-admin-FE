@@ -1,122 +1,85 @@
 import React from "react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
-import { Typography } from "antd";
+import { SectionCard } from "../ui";
+import { useTheme } from "../../contexts/ThemeContext";
+import { RIDE_STATUS_ORDER, chartChrome, rideStatusColors } from "./chartTheme";
 
 interface RideStatusItem {
   name: string;
   value: number;
-  percentage?: string;
-  color: string;
 }
 
 interface RideStatusChartProps {
   data?: RideStatusItem[];
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  Completed: "#10b981",
-  Cancelled: "#ef4444",
-  Ongoing: "#3b82f6",
-  Scheduled: "#f59e0b",
-};
-
-const defaultData: RideStatusItem[] = [
-  { name: "Completed", value: 0, color: "#10b981" },
-  { name: "Cancelled", value: 0, color: "#ef4444" },
-  { name: "Ongoing", value: 0, color: "#3b82f6" },
-  { name: "Scheduled", value: 0, color: "#f59e0b" },
-];
-
 const RideStatusChart: React.FC<RideStatusChartProps> = ({ data }) => {
-  // Merge incoming data with default colours
-  const chartData: RideStatusItem[] = (data && data.length > 0)
-    ? data.map((item) => ({
-        ...item,
-        color: item.color || STATUS_COLORS[item.name] || "#9ca3af",
-      }))
-    : defaultData;
+  const dark = useTheme().theme === "dark";
+  const colors = rideStatusColors(dark);
+  const c = chartChrome(dark);
 
-  const total = chartData.reduce((acc, curr) => acc + curr.value, 0);
-
-  // Compute percentages dynamically
-  const withPercentage = chartData.map((item) => ({
-    ...item,
-    percentage: total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : "0%",
-  }));
+  // Fixed order (never by rank) so each status keeps its colour and green/red stay apart.
+  const byName = new Map((data || []).map((d) => [d.name, Number(d.value) || 0]));
+  const extra = (data || []).filter((d) => !RIDE_STATUS_ORDER.includes(d.name as (typeof RIDE_STATUS_ORDER)[number]));
+  const rows = [
+    ...RIDE_STATUS_ORDER.map((name) => ({ name, value: byName.get(name) || 0, color: colors[name] })),
+    ...extra.map((d) => ({ name: d.name, value: Number(d.value) || 0, color: dark ? "#6b7280" : "#9ca3af" })),
+  ];
+  const total = rows.reduce((acc, r) => acc + r.value, 0);
+  const pct = (v: number) => (total ? `${Math.round((v / total) * 100)}%` : "0%");
 
   return (
-    <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-gray-200 dark:border-slate-700 flex flex-col h-full w-full">
-      <Typography.Title level={5} className="!m-0 text-gray-800 dark:text-gray-200 font-bold mb-2 text-sm">
-        Ride Status
-      </Typography.Title>
-      <div className="flex-1 flex items-center justify-between">
-        <div className="w-1/2 h-full min-h-[120px] relative">
+    <SectionCard title="Ride status" description="Share of all rides" className="flex-1 min-h-0 flex flex-col" bodyClassName="flex-1 p-4">
+      <div className="flex flex-col sm:flex-row items-center gap-5 h-full justify-center">
+        <div className="relative w-[140px] h-[140px] shrink-0" role="img" aria-label={`Ride status: ${rows.map((r) => `${r.name} ${r.value}`).join(", ")}`}>
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
-              {/* Empty gray ring shown when there is no data */}
-              {total === 0 && (
-                <Pie
-                  data={[{ name: "Empty", value: 1 }]}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={45}
-                  outerRadius={65}
-                  dataKey="value"
-                  stroke="none"
-                  isAnimationActive={false}
-                >
-                  <Cell fill="#e5e7eb" />
-                </Pie>
-              )}
-              {/* Actual data ring */}
+              <Pie
+                data={total ? rows.filter((r) => r.value > 0) : [{ name: "None", value: 1, color: c.empty }]}
+                cx="50%"
+                cy="50%"
+                innerRadius={48}
+                outerRadius={68}
+                paddingAngle={total ? 2 : 0}
+                dataKey="value"
+                stroke={c.surface}
+                strokeWidth={2}
+                isAnimationActive={total > 0}
+              >
+                {(total ? rows.filter((r) => r.value > 0) : [{ color: c.empty }]).map((r, i) => (
+                  <Cell key={i} fill={r.color} />
+                ))}
+              </Pie>
               {total > 0 && (
-                <Pie
-                  data={withPercentage}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={45}
-                  outerRadius={65}
-                  paddingAngle={2}
-                  dataKey="value"
-                  stroke="none"
-                >
-                  {withPercentage.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
-                  ))}
-                </Pie>
-              )}
-              {total > 0 && (
-                <Tooltip 
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)', fontSize: '12px', padding: '6px' }} 
-                  itemStyle={{ color: '#1f2937', fontWeight: 600 }}
+                <Tooltip
+                  formatter={(v, n) => [`${v} (${pct(Number(v) || 0)})`, String(n)]}
+                  contentStyle={{ borderRadius: 8, border: `1px solid ${c.grid}`, background: c.surface, fontSize: 12, padding: "6px 10px" }}
+                  itemStyle={{ color: dark ? "#f3f4f6" : "#111827", fontWeight: 600 }}
                 />
               )}
             </PieChart>
           </ResponsiveContainer>
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-lg font-bold text-gray-800 dark:text-white leading-none">
-              {total.toLocaleString()}
-            </span>
-            <span className="text-[10px] text-gray-500 font-medium mt-0.5">Total</span>
+            <span className="text-[18px] font-bold text-gray-900 dark:text-gray-50 leading-none tabular-nums">{total.toLocaleString("en-IN")}</span>
+            <span className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">rides</span>
           </div>
         </div>
-        
-        <div className="w-1/2 flex flex-col gap-2.5 pl-3 border-l border-gray-100 dark:border-slate-700">
-          {withPercentage.map((item, idx) => (
-            <div key={idx} className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <div className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color }} />
-                <span className="text-[11px] font-medium text-gray-600 dark:text-gray-300 truncate">{item.name}</span>
-              </div>
-              <div className="flex flex-col items-end">
-                <span className="text-xs font-bold text-gray-800 dark:text-white leading-none">{item.value}</span>
-                <span className="text-[9px] text-gray-400 leading-tight">{item.percentage}</span>
-              </div>
-            </div>
+
+        <ul className="m-0 p-0 list-none flex-1 w-full space-y-2.5 min-w-0">
+          {rows.map((r) => (
+            <li key={r.name} className="flex items-center justify-between gap-2 text-[13px]">
+              <span className="flex items-center gap-2 min-w-0 text-gray-700 dark:text-gray-300">
+                <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: r.color }} />
+                <span className="truncate">{r.name}</span>
+              </span>
+              <span className="tabular-nums text-gray-900 dark:text-gray-100 font-semibold">
+                {r.value.toLocaleString("en-IN")} <span className="font-normal text-gray-400 text-[12px]">{pct(r.value)}</span>
+              </span>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
-    </div>
+    </SectionCard>
   );
 };
 

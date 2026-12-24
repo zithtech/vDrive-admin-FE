@@ -1,4 +1,5 @@
-import { GoogleMap, Marker, useLoadScript } from "@react-google-maps/api";
+import { GoogleMap, Marker } from "@react-google-maps/api";
+import { useGoogleMaps } from "../../config/maps";
 import { FiNavigation } from "react-icons/fi";
 const mapContainerStyle = {
   width: "100%",
@@ -18,9 +19,7 @@ const DriverMap: React.FC<DriverMapProps> = ({
   availableCount = 0,
   onTripCount = 0,
 }) => {
-  const { isLoaded, loadError } = useLoadScript({
-    googleMapsApiKey: import.meta.env.GOOGLE_MAP_API,
-  });
+  const { isLoaded, loadError } = useGoogleMaps();
 
   if (loadError) return <div>Error loading map</div>;
   if (!isLoaded) return <div>Loading map...</div>;

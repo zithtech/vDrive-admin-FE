@@ -139,6 +139,7 @@ export interface Driver {
     session_id?: string;
     status?: string;
     drive_score?: number | null;
+    score_override?: number | null;
     auto_verdict?: string | null;
     admin_decision?: string | null;
     completed_at?: string | null;

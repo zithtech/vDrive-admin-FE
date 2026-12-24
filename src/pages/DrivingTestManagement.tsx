@@ -576,7 +576,7 @@ export const DrivingTestManagement: React.FC = () => {
   }, [activeView]);
 
   return (
-    <div className="vd-page overflow-y-auto">
+    <div className="vd-page vd-page--scroll custom-scrollbar">
       <PageHeader
         title="Driving tests"
         description="Review submitted driving assessments, track retests and audit past decisions"

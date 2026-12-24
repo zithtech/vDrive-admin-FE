@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
-import { Typography, Select } from "antd";
-import { CarOutlined, UserOutlined, CalendarOutlined } from "@ant-design/icons";
-import { PiCurrencyInr } from "react-icons/pi";
+import { Segmented } from "antd";
+import { CalendarClock, Car, IndianRupee, Users } from "lucide-react";
 
 import StatCard from "../components/DashBoard/StatCard";
 import RidesOverviewChart from "../components/DashBoard/RidesOverviewChart";
@@ -17,7 +16,7 @@ import { useSocket } from "../hooks/useSocket";
 const Dashboard = () => {
   const { socket } = useSocket();
 
-  const [timeRange, setTimeRange] = useState("today");
+  const [timeRange, setTimeRange] = useState<"today" | "overall">("today");
 
   const [stats, setStats] = useState<any>({
     activeDrivers: 0,
@@ -74,97 +73,94 @@ const Dashboard = () => {
     };
   }, [socket, fetchStats]);
 
+  const isToday = timeRange === "today";
+  const trendProps = (trend?: number) => (isToday && typeof trend === "number" ? { trend, trendText: "vs yesterday" } : {});
+  const ongoingRides = (stats.rideStatus || []).find((r: any) => r.name === "Ongoing")?.value;
+  const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
+  const num = (n: number) => Number(n || 0).toLocaleString("en-IN");
+
   return (
-    <div className="flex flex-col h-full overflow-y-auto p-3 md:p-4 gap-4 bg-white dark:bg-slate-900 transition-colors duration-300">
-      
-      {/* Header Row */}
-      <div className="shrink-0 flex justify-between items-center">
-        <Typography.Title
-          level={3}
-          className="!m-0 text-2xl font-extrabold text-gray-900 dark:text-white tracking-tight"
-        >
-          Overview of T2Drive platform
-        </Typography.Title>
-        <Select
+    <div className="vd-page vd-page--scroll custom-scrollbar">
+      <div className="shrink-0 flex flex-col gap-4 px-4 md:px-6 pt-5 pb-6">
+      <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="!m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50">Key metrics</h2>
+          <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">{isToday ? "Since midnight, compared with yesterday" : "All-time platform totals"}</p>
+        </div>
+        <Segmented
+          size="small"
           value={timeRange}
-          onChange={(val) => setTimeRange(val)}
+          onChange={(v) => setTimeRange(v as "today" | "overall")}
           options={[
             { value: "today", label: "Today" },
-            { value: "overall", label: "Overall" },
+            { value: "overall", label: "All time" },
           ]}
-          className="w-32"
-          size="large"
         />
       </div>
-
-      {/* Row 1: Top Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatCard
-          title="Total Rides"
-          value={(timeRange === 'today' ? (stats.todayTrips || 0) : (stats.totalTrips || 0)).toLocaleString()}
-          trend={stats.todayTripsTrend ?? 0}
-          trendText="vs yesterday"
-          icon={<CarOutlined />}
-          iconBgColor="linear-gradient(135deg, #60a5fa 0%, #2563eb 100%)"
-          iconColor="#ffffff"
+          title={isToday ? "Rides today" : "Total rides"}
+          value={num(isToday ? stats.todayTrips : stats.totalTrips)}
+          icon={<Car size={16} />}
+          tone="brand"
+          loading={stats.loading}
+          hint={isToday ? undefined : "Since launch"}
+          {...trendProps(stats.todayTripsTrend)}
         />
         <StatCard
-          title="Total Drivers"
-          value={(timeRange === 'today' ? (stats.todayNewDrivers || 0) : (stats.totalDrivers || 0)).toLocaleString()}
-          trend={stats.totalDriversTrend ?? 0}
-          trendText="vs yesterday"
-          icon={<UserOutlined />}
-          iconBgColor="linear-gradient(135deg, #34d399 0%, #059669 100%)"
-          iconColor="#ffffff"
+          title={isToday ? "New drivers today" : "Total drivers"}
+          value={num(isToday ? stats.todayNewDrivers : stats.totalDrivers)}
+          icon={<Users size={16} />}
+          tone="green"
+          loading={stats.loading}
+          hint={isToday ? undefined : "Registered drivers"}
+          {...trendProps(stats.totalDriversTrend)}
         />
         <StatCard
-          title="Total Earnings"
-          value={`₹ ${(timeRange === 'today' ? (stats.todayRevenue || 0) : (stats.totalEarnings || 0)).toLocaleString()}`}
-          trend={stats.totalEarningsTrend ?? 0}
-          trendText="vs yesterday"
-          icon={<PiCurrencyInr />}
-          iconBgColor="linear-gradient(135deg, #a855f7 0%, #7e22ce 100%)"
-          iconColor="#ffffff"
+          title={isToday ? "Revenue today" : "Total earnings"}
+          value={money(isToday ? stats.todayRevenue : stats.totalEarnings)}
+          icon={<IndianRupee size={16} />}
+          tone="sky"
+          loading={stats.loading}
+          hint={isToday ? undefined : "Since launch"}
+          {...trendProps(stats.totalEarningsTrend)}
         />
         <StatCard
-          title="Total Bookings"
-          value={(timeRange === 'today' ? (stats.todayScheduledRides || 0) : (stats.totalScheduledRides || 0)).toLocaleString()}
-          trend={stats.totalScheduledRidesTrend ?? 0}
-          trendText="vs yesterday"
-          icon={<CalendarOutlined />}
-          iconBgColor="linear-gradient(135deg, #fbbf24 0%, #d97706 100%)"
-          iconColor="#ffffff"
+          title={isToday ? "Bookings today" : "Scheduled bookings"}
+          value={num(isToday ? stats.todayScheduledRides : stats.totalScheduledRides)}
+          icon={<CalendarClock size={16} />}
+          tone="amber"
+          loading={stats.loading}
+          hint={isToday ? undefined : "Scheduled rides"}
+          {...trendProps(stats.totalScheduledRidesTrend)}
         />
       </div>
+      </section>
 
-      {/* Row 2: Charts and Map */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 shrink-0 min-h-[210px]">
-        <div className="lg:col-span-5 h-full">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-5 flex flex-col min-h-[300px]">
           <RidesOverviewChart />
         </div>
-        <div className="lg:col-span-4 h-full">
+        <div className="lg:col-span-4 flex flex-col min-h-[300px]">
           <RideStatusChart data={stats.rideStatus} />
         </div>
-        <div className="lg:col-span-3 h-full">
+        <div className="lg:col-span-3 flex flex-col min-h-[300px] max-h-[360px] lg:max-h-none">
           <TopDriversList drivers={stats.topDrivers} />
         </div>
       </div>
 
-      {/* Row 3: Tables and Lists */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 shrink-0 min-h-[280px]">
-        <div className="lg:col-span-7 h-full">
-          <RecentBookingsTable bookings={stats.recentBookings} />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 flex flex-col min-h-[340px]">
+          <RecentBookingsTable bookings={stats.recentBookings} loading={stats.loading} />
         </div>
-        <div className="lg:col-span-5 h-full">
-          <DashboardLiveMap />
+        <div className="lg:col-span-5 flex flex-col min-h-[340px]">
+          <DashboardLiveMap ongoingRides={stats.loading ? undefined : ongoingRides ?? 0} />
         </div>
       </div>
 
-      {/* Row 4: Bottom Action Cards */}
-      <div className="shrink-0 mb-3">
-        <BottomActionRow stats={stats} />
+      <BottomActionRow stats={stats} />
       </div>
-
     </div>
   );
 };

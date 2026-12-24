@@ -42,7 +42,8 @@ export const fetchPromos = createAsyncThunk(
   "promo/fetchPromos",
   async (params: { page?: number; limit?: number } | undefined, { rejectWithValue }) => {
     try {
-      const response = await axiosIns.get("/api/promos", { params });
+      // The API returns 10 rows unless asked for more.
+      const response = await axiosIns.get("/api/promos", { params: params ?? { page: 1, limit: 500 } });
       return response.data;
     } catch (error: any) {
       return rejectWithValue(error.response?.data?.message || "Failed to fetch promos");

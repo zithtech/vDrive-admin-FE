@@ -5,16 +5,16 @@
  */
 
 @theme {
-  --color-brand-50: #eef1fb;
-  --color-brand-100: #dde3f6;
-  --color-brand-200: #bcc7ec;
-  --color-brand-300: #8f9fdc;
-  --color-brand-400: #6175c8;
-  --color-brand-500: #3f53ad;
-  --color-brand-600: #2f408f;
-  --color-brand-700: #263474;
-  --color-brand-800: #1d2a5c;
-  --color-brand-900: #151e42;
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
 }
 
 /* ---------- Surfaces ---------- */
@@ -28,6 +28,15 @@
 }
 html.dark .vd-page {
   background: #0b1120;
+}
+/* Whole-page scrolling (dashboards / long forms). Tailwind's overflow-* utilities
+   can't override .vd-page because this file is unlayered, so use this modifier. */
+.vd-page.vd-page--scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.vd-page.vd-page--scroll > * {
+  flex-shrink: 0;
 }
 
 .vd-card {
@@ -125,4 +134,89 @@ html.dark .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: #9ca3af;
+}
+
+/* Sidebar: rows, selected accent, nested items, collapsed rail */
+.vd-side-menu.ant-menu {
+  background: transparent !important;
+  font-size: 13px;
+}
+.vd-side-menu .ant-menu-item,
+.vd-side-menu .ant-menu-submenu-title {
+  height: 36px !important;
+  line-height: 36px !important;
+  margin-block: 2px !important;
+  font-weight: 500;
+}
+.vd-side-menu .ant-menu-item .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #9ca3af;
+  transition: color 0.15s;
+}
+.vd-side-menu .ant-menu-item:hover .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+  color: #4b5563;
+}
+.vd-side-menu .ant-menu-item-selected {
+  position: relative;
+}
+.vd-side-menu .ant-menu-item-selected .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #2563eb !important;
+}
+.vd-side-menu .ant-menu-item-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: #2563eb;
+}
+.vd-side-menu .ant-menu-sub.ant-menu-inline {
+  background: transparent !important;
+}
+.vd-side-menu .ant-menu-sub .ant-menu-item {
+  height: 32px !important;
+  line-height: 32px !important;
+  font-size: 12.5px;
+}
+.vd-side-menu .ant-menu-sub .ant-menu-item-selected::before {
+  display: none;
+}
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-item,
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
+  padding-inline: calc(50% - 8px - 10px) !important;
+}
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-item-selected::before {
+  display: none;
+}
+html.dark .vd-side-menu .ant-menu-item .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #6b7280;
+}
+html.dark .vd-side-menu .ant-menu-item:hover .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+  color: #d1d5db;
+}
+html.dark .vd-side-menu .ant-menu-item-selected .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #93c5fd !important;
+}
+html.dark .vd-side-menu .ant-menu-item-selected::before {
+  background: #93c5fd;
+}
+
+/* Hide scrollbar on horizontal nav strips */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile nav drawer */
+html.dark .vd-nav-drawer .ant-drawer-content {
+  background: #111827;
 }

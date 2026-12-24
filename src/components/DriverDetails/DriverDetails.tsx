@@ -77,6 +77,7 @@ import {
 import { Badge, EmptyState, Field, MiniStat, SectionCard, type Tone } from "../ui";
 import { isDriverOnline, DRIVER_STATUS_TONE, formatStatusLabel } from "../../utils/driverStatus";
 import { getSignupSourceBadge } from "../../utils/driverSource";
+import RechargePaymentList from "../RechargePlans/RechargePaymentList";
 import "./DriverDetails.css";
 
 export const getMediaUrl = (path: any) => {
@@ -924,7 +925,7 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
               percent={dynamicMetrics?.completionRate || 0}
               size={96}
               strokeWidth={9}
-              strokeColor="#3f53ad"
+              strokeColor="#3b82f6"
               format={(p) => <span className="text-[20px] font-bold text-gray-900 dark:text-gray-50">{p}%</span>}
             />
             <div className="min-w-0">
@@ -1093,17 +1094,13 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
       </SectionCard>
 
       {rideWalletPayments.length > 0 && (
-        <SectionCard title="Recharge payments" description={`${rideWalletPayments.length} payments`} bodyClassName="">
-          <ul className="m-0 p-0 list-none divide-y divide-gray-100 dark:divide-gray-800">
-            {rideWalletPayments.slice(0, 5).map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
-                <span className="text-gray-700 dark:text-gray-200 tabular-nums">
-                  Paid {inr(p.actual_payment_amount)} → {inr(p.ride_value)} ride value
-                </span>
-                <Badge tone={p.payment_status === "PAID" ? "green" : "gray"}>{formatStatusLabel(p.payment_status)}</Badge>
-              </li>
-            ))}
-          </ul>
+        <SectionCard title="Recharge payments" bodyClassName="p-3">
+          <RechargePaymentList
+            payments={rideWalletPayments}
+            limit={5}
+            driver={{ name: fullName, t2dId: driver?.t2driver, phone: driver?.phone_number }}
+            searchKey={driver?.phone_number || driver?.t2driver || null}
+          />
         </SectionCard>
       )}
 

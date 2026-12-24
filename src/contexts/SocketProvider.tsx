@@ -36,8 +36,10 @@ export const SocketProvider: React.FC<SocketProviderProps> = ({ children }) => {
         transports: ["websocket"],
         autoConnect: true,
         reconnection: true,
-        reconnectionAttempts: 5,
+        // Never give up: admin screens (live map, SOS) must recover from network drops on their own.
+        reconnectionAttempts: Infinity,
         reconnectionDelay: 1000,
+        reconnectionDelayMax: 10000,
         timeout: 20000,
         auth: {
           token: accessToken,

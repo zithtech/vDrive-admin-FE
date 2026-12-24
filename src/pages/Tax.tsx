@@ -1,772 +1,361 @@
-import React, { useEffect, useState } from "react";
-import { Button, notification, Drawer, Typography, Select, DatePicker, Pagination } from "antd";
-import {
-  PlusOutlined,
-  ReloadOutlined,
-  InfoCircleOutlined,
-  SafetyCertificateOutlined,
-  HistoryOutlined,
-  CheckCircleOutlined,
-  CloseOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import React, { useEffect, useMemo, useState } from "react";
+import { App as AntdApp, Button, InputNumber, Pagination, Switch, Table, Tooltip } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { AlertTriangle, Car, Pencil, Percent, Plus, RefreshCw, Trash2, Wallet, X } from "lucide-react";
 import TaxFormDrawer from "../components/Tax/TaxFormDrawer";
-import TaxTable from "../components/TaxTable/TaxTable";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { useHasPermission } from "../hooks/usePermission";
-import {
-  fetchTaxes,
-  addTax,
-  updateTax,
-  updateTaxStatus,
-  deleteTax,
-} from "../store/slices/taxSlice";
+import { useDriverPayoutTax, useTaxBreakdown } from "../hooks/useTaxedPricing";
+import { fetchTaxes, addTax, updateTax, updateTaxStatus, deleteTax } from "../store/slices/taxSlice";
 import type { Tax, TaxPayload } from "../store/slices/taxSlice";
-import dayjs from "dayjs";
+import { messageApi } from "../utilities/antdStaticHolder";
+import { Badge, EmptyState, PageHeader, SearchInput, StatCard } from "../components/ui";
+import { KIND_META, gstConflict, kindOf, pct } from "../components/Tax/taxUtils";
 
-const { Title, Text } = Typography;
+type View = "all" | "on" | "off";
 
+const inr = (v: number) => `₹${v.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 const TaxPage: React.FC = () => {
-  const canCreateTax = useHasPermission("taxes", "create");
-  const canUpdateTax = useHasPermission("taxes", "update");
-  const canDeleteTax = useHasPermission("taxes", "delete");
-
-  const [editingTax, setEditingTax] = useState<Tax | null>(null);
-  const [viewingTax, setViewingTax] = useState<Tax | null>(null);
-  const [drawerVisible, setDrawerVisible] = useState(false);
-
+  const { modal } = AntdApp.useApp();
   const dispatch = useAppDispatch();
-  const { taxes, isLoading, error } = useAppSelector((state) => state.tax);
-  const { role } = useAppSelector((state) => state.auth);
-  const isSuperAdmin = role === "super_admin";
+  const canCreate = useHasPermission("taxes", "create");
+  const canUpdate = useHasPermission("taxes", "update");
+  const canDelete = useHasPermission("taxes", "delete");
+  const { taxes, isLoading } = useAppSelector((state) => state.tax);
 
-  const hasCreateAccess = isSuperAdmin || canCreateTax;
-  const hasUpdateAccess = isSuperAdmin || canUpdateTax;
-  const hasDeleteAccess = isSuperAdmin || canDeleteTax;
-
-  // Sidebar Layout States
-  const [mainTab, setMainTab] = useState<"ALL" | "CENTRAL" | "STATE" | "COMPOSITE" | "UNION_TERRITORY">("ALL");
-  const [statusFilter, setStatusFilter] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [dateRange, setDateRange] = useState<any>(null);
-
-  // Pagination states
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
-
-  // Reset page when filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [mainTab, statusFilter, searchQuery, dateRange]);
+  const [view, setView] = useState<View>("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [drawer, setDrawer] = useState<{ open: boolean; tax: Tax | null }>({ open: false, tax: null });
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [sampleFare, setSampleFare] = useState<number>(500);
 
   useEffect(() => {
     dispatch(fetchTaxes());
   }, [dispatch]);
 
-  useEffect(() => {
-    if (error) {
-      notification.error({ message: "Error", description: error });
-    }
-  }, [error]);
+  useEffect(() => setPage(1), [view, search]);
 
-  const handleAddClick = () => {
-    setEditingTax(null);
-    setDrawerVisible(true);
-  };
+  const active = useMemo(() => taxes.filter((t) => t.is_active), [taxes]);
+  const conflict = gstConflict(active);
+  const fare = useTaxBreakdown(sampleFare || 0);
+  const payout = useDriverPayoutTax(sampleFare || 0);
+  const fareRate = sampleFare ? (fare.totalTaxAmount / sampleFare) * 100 : 0;
 
-  const handleEdit = (tax: Tax) => {
-    setEditingTax(tax);
-    setDrawerVisible(true);
-  };
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return [...taxes]
+      .filter((t) => (view === "on" ? t.is_active : view === "off" ? !t.is_active : true))
+      .filter((t) => !q || [t.tax_name, t.tax_code, t.indian_tax, t.description].some((v) => (v || "").toLowerCase().includes(q)))
+      .sort((a, b) => Number(b.is_active) - Number(a.is_active) || a.tax_name.localeCompare(b.tax_name));
+  }, [taxes, view, search]);
+  const paged = shown.slice((page - 1) * pageSize, page * pageSize);
 
-  const handleView = (tax: Tax) => setViewingTax(tax);
-
-  const handleDelete = (id: string) => {
-    dispatch(deleteTax(id)).then((res: any) => {
-      if (!res.hasOwnProperty("error")) {
-        notification.success({ message: "Tax deleted successfully" });
+  const save = (values: TaxPayload) => {
+    const editing = drawer.tax;
+    const request = editing ? dispatch(updateTax({ id: editing.id, taxData: values })) : dispatch(addTax(values));
+    request.then((res) => {
+      if (!("error" in res)) {
+        messageApi.success(editing ? `${values.tax_name} saved` : `${values.tax_name} created`);
+        setDrawer({ open: false, tax: null });
       }
     });
   };
 
-  const handleToggleStatus = (id: string, is_active: boolean) => {
-    dispatch(updateTaxStatus({ id, is_active }));
+  const setStatus = async (t: Tax, next: boolean) => {
+    setTogglingId(t.id);
+    const res = await dispatch(updateTaxStatus({ id: t.id, is_active: next }));
+    setTogglingId(null);
+    if (!("error" in res)) messageApi.success(next ? `${t.tax_name} is on` : `${t.tax_name} is off`);
   };
 
-  const onFinish = (values: TaxPayload) => {
-    if (editingTax) {
-      dispatch(updateTax({ id: editingTax.id, taxData: values })).then((res: any) => {
-        if (!res.hasOwnProperty("error")) {
-          notification.success({ message: "Tax updated successfully" });
-          setDrawerVisible(false);
-        }
+  const toggle = (t: Tax, next: boolean) => {
+    const clash = next ? gstConflict([...active, { ...t, is_active: true }]) : null;
+    if (clash) {
+      modal.confirm({
+        title: `Turn on ${t.tax_name}?`,
+        content: clash,
+        okText: "Turn on anyway",
+        onOk: () => setStatus(t, true),
       });
-    } else {
-      dispatch(addTax(values)).then((res: any) => {
-        if (!res.hasOwnProperty("error")) {
-          notification.success({ message: "Tax added successfully" });
-          setDrawerVisible(false);
-        }
-      });
+      return;
     }
+    setStatus(t, next);
   };
 
-  // Filter computation logic
-  const filteredData = React.useMemo(() => {
-    let result = [...taxes];
-
-    // 1. Sidenav Tab Filter
-    if (mainTab !== "ALL") {
-      result = result.filter((item) => item.tax_type === mainTab);
-    }
-
-    // 2. Status Filter
-    if (statusFilter === "ACTIVE") {
-      result = result.filter((item) => item.is_active === true);
-    } else if (statusFilter === "INACTIVE") {
-      result = result.filter((item) => item.is_active === false);
-    }
-
-    // 3. Search Query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      result = result.filter(
-        (item) =>
-          item.tax_name?.toLowerCase().includes(q) ||
-          item.tax_code?.toLowerCase().includes(q)
-      );
-    }
-
-    // 4. Date Range Filter
-    if (dateRange && dateRange[0] && dateRange[1]) {
-      const start = dateRange[0].startOf("day");
-      const end = dateRange[1].endOf("day");
-      result = result.filter((item) => {
-        if (!item.created_at) return false;
-        const date = dayjs(item.created_at);
-        return (date.isAfter(start) || date.isSame(start)) && (date.isBefore(end) || date.isSame(end));
-      });
-    }
-
-    return result;
-  }, [taxes, mainTab, statusFilter, searchQuery, dateRange]);
-
-  // Paginated subset
-  const paginatedData = React.useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-    return filteredData.slice(startIndex, startIndex + pageSize);
-  }, [filteredData, currentPage, pageSize]);
-
-  // Dynamically calculate stats
-  const stats = React.useMemo(() => {
-    const list = filteredData;
-    const activeCount = list.filter((item) => item.is_active).length;
-    const defaultCount = list.filter((item) => item.is_default).length;
-    const activeTaxes = list.filter((item) => item.is_active);
-    const avgRate = activeTaxes.length > 0
-      ? activeTaxes.reduce((sum, item) => sum + (parseFloat(item.percentage as any) || 0), 0) / activeTaxes.length
-      : 0;
-
-    return [
-      {
-        title: "Total Rules",
-        value: list.length,
-        label: "tax rules",
-        icon: <SafetyCertificateOutlined />,
-        iconColor: "text-blue-500 dark:text-blue-400",
-        iconBg: "bg-blue-50 dark:bg-blue-500/10",
-        sparklineColor: "blue",
+  const remove = (t: Tax) =>
+    modal.confirm({
+      title: `Delete ${t.tax_name}?`,
+      content: t.is_active ? "It's on right now — fares will stop including it straight away." : "This can't be undone.",
+      okText: "Delete",
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        const res = await dispatch(deleteTax(t.id));
+        if (!("error" in res)) messageApi.success(`${t.tax_name} deleted`);
       },
-      {
-        title: "Active Rules",
-        value: activeCount,
-        label: "operational",
-        icon: <CheckCircleOutlined />,
-        iconColor: "text-emerald-500 dark:text-emerald-400",
-        iconBg: "bg-emerald-50 dark:bg-emerald-500/10",
-        sparklineColor: "green",
-      },
-      {
-        title: "Default Rules",
-        value: defaultCount,
-        label: "auto-applied",
-        icon: <InfoCircleOutlined />,
-        iconColor: "text-amber-500 dark:text-amber-400",
-        iconBg: "bg-amber-50 dark:bg-amber-500/10",
-        sparklineColor: "orange",
-      },
-      {
-        title: "Avg Tax Rate",
-        value: `${avgRate.toFixed(1)}%`,
-        label: "active rules avg",
-        icon: <SafetyCertificateOutlined />,
-        iconColor: "text-rose-500 dark:text-rose-400",
-        iconBg: "bg-rose-50 dark:bg-rose-500/10",
-        sparklineColor: "red",
-      },
-    ];
-  }, [filteredData]);
+    });
 
-  const renderViewDrawer = () => (
-    <Drawer
-      placement="right"
-      width={500}
-      onClose={() => setViewingTax(null)}
-      open={!!viewingTax}
-      closable={false}
-      rootClassName="dark-drawer compact-tax-drawer"
-      styles={{
-        header: { display: "none" },
-        body: { padding: 0, background: "#f8fafc" },
-        footer: { borderTop: "1px solid #f1f5f9", padding: "8px 16px", background: "#fff" },
-      }}
-      footer={
-        <div className="flex justify-end gap-2 px-2">
-          <Button
-            key="close"
-            className="rounded-none h-8 px-4 font-bold text-gray-400 hover:text-gray-600 border-gray-200 transition-all text-xs"
-            onClick={() => setViewingTax(null)}
-          >
-            Close
-          </Button>
-          {hasUpdateAccess && (
-            <Button
-              key="edit"
-              type="primary"
-              className="rounded-none h-8 px-6 font-bold !bg-blue-600 hover:!bg-blue-700 border-none flex items-center gap-1.5 text-xs text-white"
-              onClick={() => {
-                const current = viewingTax;
-                setViewingTax(null);
-                if (current) handleEdit(current);
-              }}
-            >
-              Edit Rule
-            </Button>
+  const columns: ColumnsType<Tax> = [
+    {
+      title: "Tax",
+      key: "tax",
+      render: (_, t) => (
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-semibold text-gray-900 dark:text-white">{t.tax_name}</span>
+            {t.is_default && <Badge tone="gray">Default</Badge>}
+          </div>
+          <p className="m-0 truncate font-mono text-[11px] text-gray-500 dark:text-gray-400">{t.tax_code}</p>
+        </div>
+      ),
+    },
+    {
+      title: <span className="block text-right">Rate</span>,
+      key: "rate",
+      width: 90,
+      render: (_, t) => <p className="m-0 text-right text-[14px] font-semibold tabular-nums text-gray-900 dark:text-white">{pct(t.percentage)}</p>,
+    },
+    {
+      title: "Applies to",
+      key: "applies",
+      width: 260,
+      render: (_, t) => {
+        const k = KIND_META[kindOf(t)];
+        return (
+          <div className="flex items-center gap-2">
+            <Badge tone={k.tone}>{k.label}</Badge>
+            <span className="truncate text-[12px] text-gray-600 dark:text-gray-300">{k.appliesTo}</span>
+          </div>
+        );
+      },
+    },
+    {
+      title: "Note",
+      key: "note",
+      render: (_, t) => <span className="line-clamp-1 text-[12px] text-gray-500 dark:text-gray-400">{t.description || "—"}</span>,
+    },
+    {
+      title: "",
+      key: "act",
+      width: 140,
+      render: (_, t) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Tooltip title={canUpdate ? (t.is_active ? "Turn off" : "Turn on") : "You can't change taxes"}>
+            <Switch size="small" checked={t.is_active} loading={togglingId === t.id} disabled={!canUpdate} onChange={(v) => toggle(t, v)} aria-label={`${t.tax_name} on`} />
+          </Tooltip>
+          <Tooltip title={canUpdate ? "Edit" : "View"}>
+            <Button type="text" size="small" aria-label={`Edit ${t.tax_name}`} icon={<Pencil size={14} />} onClick={() => setDrawer({ open: true, tax: t })} />
+          </Tooltip>
+          {canDelete && (
+            <Tooltip title="Delete">
+              <Button type="text" size="small" danger aria-label={`Delete ${t.tax_name}`} icon={<Trash2 size={14} />} onClick={() => remove(t)} />
+            </Tooltip>
           )}
         </div>
-      }
-    >
-      {/* ─── Immersive Header ─────────────────────────────────────────── */}
-      <div className="relative overflow-hidden pt-4 pb-2 px-4 bg-white dark:bg-slate-805 border-b border-gray-100 dark:border-slate-700">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-blue-600/5 rounded-full -translate-y-12 translate-x-12" />
+      ),
+    },
+  ];
 
-        <div className="flex justify-between items-start relative z-10">
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <div className="relative w-9 h-9 bg-blue-50 dark:bg-blue-500/10 border border-white dark:border-slate-800 flex items-center justify-center rounded-none text-blue-600 dark:text-blue-400 text-base shadow-sm">
-                <InfoCircleOutlined />
-              </div>
-            </div>
-            <div>
-              <Title level={4} className="!m-0 !mb-0.5 font-extrabold text-gray-800 dark:text-slate-100 tracking-tight">
-                Tax Rule Intel
-              </Title>
-              <Text className="text-gray-450 dark:text-slate-500 font-bold text-[9px] uppercase tracking-widest">
-                Comprehensive configuration overview
-              </Text>
-            </div>
-          </div>
-          <Button
-            type="text"
-            icon={<CloseOutlined className="text-gray-400" />}
-            onClick={() => setViewingTax(null)}
-            className="hover:bg-gray-100 dark:hover:bg-slate-700 rounded-none h-7 w-7 flex items-center justify-center"
-          />
-        </div>
-      </div>
-
-      {viewingTax && (
-        <div className="p-4 space-y-4">
-          {/* Overview Card */}
-          <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-4 flex items-center justify-between shadow-sm rounded-none">
-            <div>
-              <span className="text-[9px] font-extrabold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">
-                Levy Weight
-              </span>
-              <div className="text-3xl font-black text-blue-600 dark:text-blue-400 leading-none">
-                {viewingTax.percentage}%
-              </div>
-            </div>
-            <div className="text-right">
-              <span className="text-[9px] font-extrabold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1.5">
-                Status
-              </span>
-              <div className="flex flex-col items-end gap-1.5">
-                <span className={`inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${viewingTax.is_active ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'} rounded-none`}>
-                  {viewingTax.is_active ? "Active" : "Inactive"}
-                </span>
-                {viewingTax.is_default && (
-                  <span className="inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400 rounded-none">
-                    Default
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Rule Metadata */}
-          <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-4 shadow-sm rounded-none">
-            <div className="flex items-center gap-2 pb-2.5 border-b border-slate-50 dark:border-slate-700/50">
-              <div className="w-5 h-5 bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-500 dark:text-blue-400 rounded-none text-[10px]">
-                <SafetyCertificateOutlined />
-              </div>
-              <span className="text-[10px] font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-tight">
-                Rule Metadata
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4 text-xs pt-3">
-              <div>
-                <span className="text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-wider block mb-0.5">Formal Name</span>
-                <span className="font-extrabold text-slate-800 dark:text-slate-200">{viewingTax.tax_name}</span>
-              </div>
-              <div>
-                <span className="text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-wider block mb-0.5">System Code</span>
-                <code className="bg-slate-50 dark:bg-slate-750 text-blue-500 dark:text-blue-400 px-2 py-0.5 font-mono text-[10px] font-bold border border-slate-100 dark:border-slate-700 rounded-none inline-block">
-                  {viewingTax.tax_code}
-                </code>
-              </div>
-              <div>
-                <span className="text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-wider block mb-0.5">Classification</span>
-                <span className="font-extrabold text-slate-700 dark:text-slate-300 uppercase tracking-wider text-[10px]">
-                  {viewingTax.tax_type?.replace(/_/g, " ")}
-                </span>
-              </div>
-              <div>
-                <span className="text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-wider block mb-0.5">Rule Role</span>
-                <span className="font-bold text-slate-600 dark:text-slate-400">
-                  {viewingTax.is_default ? "Primary Default Levy" : "Standard Supplementary"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Legal Context & Notes */}
-          <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-4 shadow-sm rounded-none">
-            <div className="flex items-center gap-2 pb-2.5 border-b border-slate-50 dark:border-slate-700/50">
-              <div className="w-5 h-5 bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-500 dark:text-blue-400 rounded-none text-[10px]">
-                <InfoCircleOutlined />
-              </div>
-              <span className="text-[10px] font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-tight">
-                Legal Context & Notes
-              </span>
-            </div>
-            <div className="mt-3 text-xs text-slate-600 dark:text-slate-350 leading-relaxed border-l-2 border-blue-500 pl-3 py-0.5 italic">
-              {viewingTax.description || "No additional context or legal reference notes provided for this tax rule."}
-            </div>
-          </div>
-
-          {/* Audit History Log */}
-          <div className="bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-4 shadow-sm rounded-none">
-            <div className="flex items-center gap-2 pb-2.5 border-b border-slate-50 dark:border-slate-700/50">
-              <div className="w-5 h-5 bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-500 dark:text-blue-400 rounded-none text-[10px]">
-                <HistoryOutlined />
-              </div>
-              <span className="text-[10px] font-extrabold text-slate-800 dark:text-slate-200 uppercase tracking-tight">
-                Rule History Log
-              </span>
-            </div>
-            <div className="mt-3 flex flex-col gap-2 text-[10px] text-slate-450 dark:text-slate-500 pl-1 font-medium">
-              <div className="flex items-center gap-2">
-                <CheckCircleOutlined className="text-[10px] text-emerald-500" />
-                <span>Created Rule: <strong>{dayjs(viewingTax.created_at).format("DD MMM YYYY, hh:mm A")}</strong></span>
-              </div>
-              <div className="flex items-center gap-2">
-                <HistoryOutlined className="text-[10px] text-blue-500" />
-                <span>Last Updated: <strong>{dayjs(viewingTax.updated_at).format("DD MMM YYYY, hh:mm A")}</strong></span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </Drawer>
-  );
+  const counts: Record<View, number> = { all: taxes.length, on: active.length, off: taxes.length - active.length };
+  const loadingFirst = isLoading && !taxes.length;
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0 w-full">
-        {/* Title & Description */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <SafetyCertificateOutlined className="text-base" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Tax Config</h1>
-          <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">Levy configurations</p>
-        </div>
-
-        <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-          <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-          <input
-            type="text"
-            placeholder="Search tax rule name or code..."
-            className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          <div className="absolute right-3">
-            <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-              ⌘K
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-100 dark:border-emerald-500/20">
-            <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-            <span className="text-[11px] font-black tracking-widest uppercase">
-              {filteredData.length} RESULTS
-            </span>
-          </div>
-
-          <button
-            onClick={() => dispatch(fetchTaxes())}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all shrink-0"
-          >
-            <ReloadOutlined className={`text-lg ${isLoading ? 'animate-spin' : ''}`} />
-          </button>
-
-          {hasCreateAccess && (
-            <Button
-              type="primary"
-              icon={<PlusOutlined className="text-lg" />}
-              onClick={handleAddClick}
-              className="px-4 h-10 rounded-lg font-bold text-xs uppercase tracking-wider border-none !bg-blue-600 hover:!bg-blue-700 text-white shadow-sm flex items-center justify-center gap-1.5 hover:scale-[1.01] transition-all"
-            >
-              Create Tax Rule
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/25">
-        {/* ─── Left Sidebar Panel ─────────────────────────────────────── */}
-        <div className="w-[220px] flex-shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-y-auto custom-scrollbar">
-          {/* Sidenav views section */}
-          <div className="flex flex-col gap-1 pt-6 px-4">
-            <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5">
-              Views
-            </span>
-
-            {/* View: All Rules */}
-            <div
-              onClick={() => setMainTab("ALL")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "ALL"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <SafetyCertificateOutlined className="text-xs" />
-                <span>All Rules</span>
-              </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "ALL"
-                ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-440"
-                }`}>
-                {taxes.length}
-              </span>
-            </div>
-
-            {/* View: Central Taxes */}
-            <div
-              onClick={() => setMainTab("CENTRAL")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "CENTRAL"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <SafetyCertificateOutlined className="text-xs" />
-                <span>Central Taxes</span>
-              </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "CENTRAL"
-                ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                }`}>
-                {taxes.filter(t => t.tax_type === "CENTRAL").length}
-              </span>
-            </div>
-
-            {/* View: State Taxes */}
-            <div
-              onClick={() => setMainTab("STATE")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "STATE"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <SafetyCertificateOutlined className="text-xs" />
-                <span>State Taxes</span>
-              </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "STATE"
-                ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                }`}>
-                {taxes.filter(t => t.tax_type === "STATE").length}
-              </span>
-            </div>
-
-            {/* View: Composite Taxes */}
-            <div
-              onClick={() => setMainTab("COMPOSITE")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "COMPOSITE"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <SafetyCertificateOutlined className="text-xs" />
-                <span>Composite</span>
-              </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "COMPOSITE"
-                ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                }`}>
-                {taxes.filter(t => t.tax_type === "COMPOSITE").length}
-              </span>
-            </div>
-
-            {/* View: Union Territory */}
-            <div
-              onClick={() => setMainTab("UNION_TERRITORY")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "UNION_TERRITORY"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <SafetyCertificateOutlined className="text-xs" />
-                <span>Union Territory</span>
-              </div>
-              <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "UNION_TERRITORY"
-                ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                }`}>
-                {taxes.filter(t => t.tax_type === "UNION_TERRITORY").length}
-              </span>
-            </div>
-          </div>
-
-
-        </div>
-
-        {/* ─── Right Content Area ─────────────────────────────────────── */}
-        <div className="flex-grow flex flex-col min-w-0 relative h-full">
-          <div className="flex-grow flex flex-col p-3 overflow-hidden gap-2 pb-20">
-
-
-
-            {/* Status Cards Grid Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 px-0">
-              {stats.map((card, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base ${card.iconBg} ${card.iconColor} z-10 rounded-lg`}>
-                        {card.icon}
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        {card.title}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {card.value}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          {card.label}
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none ${card.iconColor}`}>
-                      {card.icon}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Horizontal Filters Toolbar */}
-            <div className="bg-white dark:bg-[#0f172a] shadow-sm flex items-center gap-4 py-1 border-y border-slate-100 dark:border-slate-800/80 mb-2 mt-2 bg-slate-50/50 dark:bg-[#0f172a] px-4 rounded-none dark-theme-select-override">
-              <div className="flex items-center gap-3">
-                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  Status:
-                </span>
-                <Select
-                  placeholder="All Statuses"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  allowClear
-                  className="w-40 text-xs premium-select-sidebar custom-driver-select"
-                  options={[
-                    { value: "ACTIVE", label: "Active" },
-                    { value: "INACTIVE", label: "Inactive" },
-                  ]}
-                />
-              </div>
-
-              <div className="w-px h-6 bg-slate-200 dark:bg-slate-700"></div>
-
-              <div className="flex items-center gap-3">
-                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  Created Date:
-                </span>
-                <DatePicker.RangePicker
-                  value={dateRange}
-                  onChange={setDateRange}
-                  className="w-64 text-xs premium-range-picker-sidebar"
-                  placeholder={["Start Date", "End Date"]}
-                />
-              </div>
-            </div>
-
-            {/* Table Container */}
-            <div className="flex-grow min-h-0 flex flex-col h-full overflow-hidden">
-              <TaxTable
-                data={paginatedData}
-                loading={isLoading}
-                onEdit={handleEdit}
-                onView={handleView}
-                onDelete={handleDelete}
-                onToggleStatus={handleToggleStatus}
-                canUpdate={hasUpdateAccess}
-                canDelete={hasDeleteAccess}
-              />
-            </div>
-          </div>
-
-          {/* Sticky Bottom Pagination Bar */}
-          <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-              Showing {filteredData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-              {Math.min(currentPage * pageSize, filteredData.length)} of {filteredData.length} rules
-            </span>
-            <Pagination
-              current={currentPage}
-              pageSize={pageSize}
-              total={filteredData.length}
-              onChange={(page, size) => {
-                setCurrentPage(page);
-                setPageSize(size);
-              }}
-              showSizeChanger
-              pageSizeOptions={["5", "10", "20", "50"]}
-              size="small"
-            />
-          </div>
-        </div>
-      </div>
-
-      <TaxFormDrawer
-        visible={drawerVisible}
-        onClose={() => setDrawerVisible(false)}
-        onSubmit={onFinish}
-        initialValues={editingTax}
-        loading={isLoading}
+    <div className="vd-page vd-page--scroll">
+      <PageHeader
+        title="Taxes"
+        description="Taxes added to rider fares, and TDS taken from driver payouts"
+        icon={<Percent size={20} />}
+        actions={
+          <>
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />} onClick={() => dispatch(fetchTaxes())} />
+            </Tooltip>
+            {canCreate && (
+              <Button type="primary" icon={<Plus size={15} />} onClick={() => setDrawer({ open: true, tax: null })}>
+                New tax
+              </Button>
+            )}
+          </>
+        }
       />
 
-      {renderViewDrawer()}
+      <div className="flex flex-col gap-4 px-4 pb-6 md:px-6">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <StatCard label="Taxes on" value={active.length} icon={<Percent size={18} />} tone={active.length ? "green" : "gray"} hint={`${counts.off} off`} loading={loadingFirst} />
+          <StatCard label="Tax on a rider fare" value={pct(fareRate)} icon={<Car size={18} />} tone="brand" hint={fare.appliedTaxes.map((a) => a.taxCode).join(" + ") || "No fare taxes on"} loading={loadingFirst} />
+          <StatCard
+            label="TDS on driver payouts"
+            value={payout.tdsTax ? pct(payout.tdsTax.percentage) : "None"}
+            icon={<Wallet size={18} />}
+            tone={payout.tdsTax ? "amber" : "gray"}
+            hint={payout.tdsTax ? payout.tdsTax.tax_code : "No TDS tax is on"}
+            loading={loadingFirst}
+          />
+          <StatCard
+            label="Setup check"
+            value={conflict ? "Needs a look" : "OK"}
+            icon={<AlertTriangle size={18} />}
+            tone={conflict ? "amber" : "gray"}
+            hint={conflict ? "GST options overlap" : "No overlapping GST options"}
+            loading={loadingFirst}
+          />
+        </div>
 
-      <style>{`
-        /* Sidebar input styling overrides */
-        .premium-select-sidebar.ant-select .ant-select-selector {
-          border-radius: 8px !important;
-          border-color: #cbd5e1 !important;
-          height: 34px !important;
-        }
-        .dark .dark-theme-select-override .custom-driver-select{
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        .dark .dark-theme-select-override .custom-driver-select .ant-select-selector,
-        .dark .dark-theme-select-override .ant-select-selector {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-item {
-          color: #f1f5f9 !important;
-          background-color: #1e293b !important;
-          border-color: #334155 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-placeholder {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-arrow {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-clear {
-          background-color: transparent !important;
-          color: #64748b !important;
-        }
+        {conflict && (
+          <div className="flex gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span>
+              {conflict} Some fare calculations add every tax that's on, so riders could be charged twice. Turn off the ones you don't use.
+            </span>
+          </div>
+        )}
 
-        .premium-range-picker-sidebar.ant-picker {
-          border-radius: 8px !important;
-          border-color: #cbd5e1 !important;
-          padding: 4px 8px !important;
-          height: 34px !important;
-        }
-        .dark .premium-range-picker-sidebar.ant-picker {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-        }
-        .dark .premium-range-picker-sidebar.ant-picker .ant-picker-input > input {
-          color: #f1f5f9 !important;
-        }
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <section className="vd-card overflow-hidden">
+            <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-gray-100 px-3 pt-3 dark:border-gray-800" role="tablist" aria-label="Tax status">
+              {(
+                [
+                  ["all", "All"],
+                  ["on", "On"],
+                  ["off", "Off"],
+                ] as [View, string][]
+              ).map(([k, label]) => {
+                const on = view === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setView(k)}
+                    className={`relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-3 text-[13px] transition-colors ${
+                      on ? "font-semibold text-brand-700 dark:text-brand-300" : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    }`}
+                  >
+                    {label}
+                    <span
+                      className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                        on ? "bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-200" : "bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400"
+                      }`}
+                    >
+                      {counts[k]}
+                    </span>
+                    {on && <span className="absolute -bottom-px left-2 right-2 h-[2px] rounded-full bg-brand-600 dark:bg-brand-400" />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="vd-toolbar flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+              <SearchInput value={search} onChange={setSearch} placeholder="Search name, code or note…" className="w-full sm:w-[280px]" />
+              {(search || view !== "all") && (
+                <Button
+                  type="text"
+                  icon={<X size={14} />}
+                  onClick={() => {
+                    setSearch("");
+                    setView("all");
+                  }}
+                >
+                  Reset
+                </Button>
+              )}
+            </div>
+            <Table
+              columns={columns}
+              dataSource={paged}
+              rowKey="id"
+              loading={isLoading}
+              pagination={false}
+              tableLayout="fixed"
+              className="vd-table"
+              scroll={{ x: 820 }}
+              rowClassName={(t) => `cursor-pointer ${t.is_active ? "" : "opacity-60"}`}
+              onRow={(t) => ({
+                onClick: () => setDrawer({ open: true, tax: t }),
+                onKeyDown: (e) => {
+                  if (e.key === "Enter") setDrawer({ open: true, tax: t });
+                },
+                tabIndex: 0,
+              })}
+              locale={{
+                emptyText:
+                  search || view !== "all" ? (
+                    <EmptyState icon={<Percent size={20} />} title="No taxes match" description="Try another tab or search." />
+                  ) : (
+                    <EmptyState
+                      icon={<Percent size={20} />}
+                      title="No taxes set up"
+                      description="Rider fares won't include any tax until you add one."
+                      action={
+                        canCreate ? (
+                          <Button type="primary" icon={<Plus size={14} />} onClick={() => setDrawer({ open: true, tax: null })}>
+                            New tax
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  ),
+              }}
+            />
+            {shown.length > pageSize && (
+              <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-4 py-2.5 dark:border-gray-800">
+                <span className="text-[12px] text-gray-500 dark:text-gray-400">
+                  {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, shown.length)} of {shown.length}
+                </span>
+                <Pagination
+                  current={page}
+                  pageSize={pageSize}
+                  total={shown.length}
+                  size="small"
+                  showSizeChanger
+                  onChange={(p, s) => {
+                    setPage(s !== pageSize ? 1 : p);
+                    setPageSize(s);
+                  }}
+                />
+              </div>
+            )}
+          </section>
 
-        /* Pagination sharp border-radius and style overrides */
-        .ant-pagination .ant-pagination-item,
-        .ant-pagination .ant-pagination-prev,
-        .ant-pagination .ant-pagination-next,
-        .ant-pagination .ant-pagination-options-size-changer .ant-select-selector {
-          border-radius: 0px !important;
-        }
-        .dark .ant-pagination-item a {
-          color: #cbd5e1 !important;
-        }
-        .dark .ant-pagination-item-active a {
-          color: #ffffff !important;
-        }
-        .dark .ant-pagination-prev .ant-pagination-item-link,
-        .dark .ant-pagination-next .ant-pagination-item-link {
-          color: #cbd5e1 !important;
-          background-color: #0f172a !important;
-          border-color: #334155 !important;
-        }
-        .dark .ant-pagination-item {
-          background-color: #0f172a !important;
-          border-color: #334155 !important;
-        }
-        .dark .ant-pagination-item-active {
-          background-color: #2563eb !important;
-          border-color: #2563eb !important;
-        }
+          {/* Worked example */}
+          <aside className="vd-card p-4 xl:sticky xl:top-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="m-0 text-sm font-semibold text-gray-900 dark:text-white">What a ride looks like</p>
+              <InputNumber<number> size="small" prefix="₹" min={1} value={sampleFare} onChange={(v) => setSampleFare(v || 0)} className="!w-28" aria-label="Sample fare" />
+            </div>
+            <dl className="m-0 space-y-1.5 text-[13px]">
+              <div className="flex justify-between">
+                <dt className="text-gray-500 dark:text-gray-400">Fare before tax</dt>
+                <dd className="m-0 tabular-nums text-gray-900 dark:text-white">{inr(fare.basePrice)}</dd>
+              </div>
+              {fare.appliedTaxes.map((a) => (
+                <div key={a.taxCode} className="flex justify-between">
+                  <dt className="text-gray-500 dark:text-gray-400">
+                    {a.taxName} <span className="text-[11px]">({pct(a.taxPercentage)})</span>
+                  </dt>
+                  <dd className="m-0 tabular-nums text-gray-900 dark:text-white">+{inr(a.taxAmount)}</dd>
+                </div>
+              ))}
+              <div className="flex justify-between border-t border-gray-100 pt-1.5 font-semibold dark:border-gray-800">
+                <dt className="text-gray-700 dark:text-gray-200">Rider pays</dt>
+                <dd className="m-0 tabular-nums text-gray-900 dark:text-white">{inr(fare.totalPrice)}</dd>
+              </div>
+            </dl>
+            {payout.tdsTax && (
+              <p className="mb-0 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                On a {inr(sampleFare || 0)} payout, {inr(payout.tdsAmount)} TDS ({pct(payout.tdsTax.percentage)}) is held back — the driver receives {inr(payout.netPayout)}.
+              </p>
+            )}
+            <p className="mb-0 mt-3 text-[11px] text-gray-400">
+              Uses the admin preview rules: one GST option at a time (CGST + SGST, then CGST + UTGST, then IGST, then GST), plus VAT, surcharge and TCS. Professional tax isn't added to fares.
+            </p>
+          </aside>
+        </div>
+      </div>
 
-        /* Drawer zero border radius overrides */
-        .compact-tax-drawer .ant-drawer-content-wrapper,
-        .compact-tax-drawer .ant-drawer-content {
-          border-radius: 0px !important;
-        }
-        .compact-tax-drawer .ant-btn {
-          border-radius: 0px !important;
-        }
-      `}</style>
+      <TaxFormDrawer visible={drawer.open} onClose={() => setDrawer({ open: false, tax: null })} onSubmit={save} initialValues={drawer.tax} loading={isLoading} allTaxes={taxes} />
     </div>
   );
 };

@@ -17,7 +17,7 @@ import { updateDriverStatus } from "../../store/slices/driverSlice";
 import type { ColumnsType } from "antd/es/table";
 import type { Driver } from "../../store/slices/driverSlice";
 import { EyeOutlined, EditOutlined, StopOutlined, ClockCircleOutlined } from "@ant-design/icons";
-import { Copy, MoreHorizontal, Star, Users } from "lucide-react";
+import { Check, Clock, Copy, MoreHorizontal, RotateCcw, ShieldCheck, Star, Users, X } from "lucide-react";
 import dayjs from "dayjs";
 
 import DriverDetails, { getMediaUrl } from "../DriverDetails/DriverDetails";
@@ -159,20 +159,28 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange,
     "Inappropriate behavior reported by passenger.",
   ];
 
-  const stageIcon: Record<VerificationStageState, string> = {
-    verified: "✓",
-    rejected: "✕",
-    retest: "↻",
-    in_progress: "•",
-    pending: "○",
+  const stageIcon: Record<VerificationStageState, React.ReactNode> = {
+    verified: <Check size={10} strokeWidth={3} />,
+    rejected: <X size={10} strokeWidth={3} />,
+    retest: <RotateCcw size={9} strokeWidth={3} />,
+    in_progress: <Clock size={9} strokeWidth={3} />,
+    pending: null,
   };
   const stageStyle: Record<VerificationStageState, string> = {
     verified: "bg-emerald-500 text-white",
     in_progress: "bg-sky-500 text-white",
-    retest: "bg-purple-500 text-white",
-    rejected: "bg-rose-500 text-white",
-    pending: "bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-400",
+    retest: "bg-amber-500 text-white",
+    rejected: "bg-red-500 text-white",
+    pending: "border border-dashed border-gray-300 dark:border-gray-600",
   };
+  const stageText: Record<VerificationStageState, string> = {
+    verified: "text-gray-600 dark:text-gray-300",
+    in_progress: "text-sky-700 dark:text-sky-300",
+    retest: "text-amber-700 dark:text-amber-300",
+    rejected: "text-red-700 dark:text-red-300",
+    pending: "text-gray-400 dark:text-gray-500",
+  };
+  const STAGE_SHORT: Record<string, string> = { documents: "Docs", videoKyc: "KYC", drivingTest: "Test" };
 
   const copyId = (id: string) => {
     navigator.clipboard.writeText(id);
@@ -256,38 +264,62 @@ const DriverTable = ({ data, onViewDetails, currentPage, pageSize, onPageChange,
     {
       title: "Verification",
       key: "verification",
-      width: 210,
+      width: 200,
       render: (_, record) => {
         const summary = getDriverVerificationSummary(record);
         const kycWaiting = record.onboarding_status === "VIDEO_KYC_WAITING";
         const kycInCall = record.onboarding_status === "VIDEO_KYC_IN_PROGRESS";
-        return (
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-1.5">
-              {summary.stages.map((stage) => (
-                <Tooltip
-                  key={stage.key}
-                  title={`${stage.title}: ${stage.label}${stage.detail ? ` (${stage.detail})` : ""}`}
-                >
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-600 dark:text-gray-300">
-                    <span
-                      className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold ${stageStyle[stage.state]}`}
-                    >
-                      {stageIcon[stage.state]}
-                    </span>
-                    {stage.shortTitle}
-                  </span>
-                </Tooltip>
-              ))}
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
-              <span>
-                {summary.docsVerifiedCount}/{summary.docsTotalCount} docs
-              </span>
-              {kycWaiting && <Badge tone="sky" className="animate-pulse">KYC requested</Badge>}
-              {kycInCall && <Badge tone="amber">In KYC call</Badge>}
-            </div>
+        const tip = (
+          <div className="space-y-0.5 text-[12px]">
+            {summary.stages.map((st) => (
+              <div key={st.key}>
+                {st.title}: <b>{st.label}</b>
+                {st.detail ? ` · ${st.detail}` : ""}
+              </div>
+            ))}
           </div>
+        );
+
+        if (summary.allStagesVerified) {
+          return (
+            <Tooltip title={tip}>
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 text-[12px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+                <ShieldCheck size={13} />
+                Fully verified
+              </span>
+            </Tooltip>
+          );
+        }
+
+        // The first stage that isn't done is what the team needs to act on.
+        const next = summary.stages.find((st) => st.state !== "verified");
+        // Document rows aren't always included in list data, so only show the count when it means something.
+        const showDocCount = summary.docs.state !== "verified" && Array.isArray(record.documents) && record.documents.length > 0;
+        return (
+          <Tooltip title={tip}>
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex items-center gap-2.5 whitespace-nowrap">
+                {summary.stages.map((st) => (
+                  <span key={st.key} className={`inline-flex items-center gap-1 text-[12px] font-medium ${stageText[st.state]}`}>
+                    <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${stageStyle[st.state]}`}>{stageIcon[st.state]}</span>
+                    {STAGE_SHORT[st.key] || st.shortTitle}
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 truncate text-[11px] text-gray-500 dark:text-gray-400">
+                {kycWaiting ? (
+                  <Badge tone="sky" className="animate-pulse">KYC requested</Badge>
+                ) : kycInCall ? (
+                  <Badge tone="amber">In KYC call</Badge>
+                ) : next ? (
+                  <span className="truncate">
+                    {next.shortTitle}: {next.label.toLowerCase()}
+                    {showDocCount && next.key === "documents" ? ` · ${summary.docsVerifiedCount}/${summary.docsTotalCount}` : ""}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </Tooltip>
         );
       },
     },

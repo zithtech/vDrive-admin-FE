@@ -1,18 +1,16 @@
 import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo } from "react";
 import { logger } from "./utils/logger";
 import axiosIns from "./api/axios";
-import { Moon, Sun, UserPlus, ShieldCheck, Headphones } from "lucide-react";
+import { Moon, Sun, UserPlus, ShieldCheck, Headphones, ChevronDown, ChevronsLeft, LayoutDashboard, Users, Route, Tags, LifeBuoy, Menu as MenuIcon, X } from "lucide-react";
 import { HeaderIconButton } from "./components/ui";
 
 import {
   // TeamOutlined,
   UserOutlined,
   LogoutOutlined,
-  MenuOutlined,
   EnvironmentOutlined,
   ArrowRightOutlined,
   CheckCircleOutlined,
-  MenuFoldOutlined,
   SettingOutlined,
   // CustomerServiceOutlined,
 } from "@ant-design/icons";
@@ -84,14 +82,14 @@ const Logo: React.FC<{ collapsed: boolean; onToggle: () => void; isDarkMode?: bo
         </span>
       </div>
       <Tooltip title="Collapse sidebar" placement="right">
-        <Button
-          type="text"
-          size="small"
+        <button
+          type="button"
           aria-label="Collapse sidebar"
-          icon={<MenuFoldOutlined />}
           onClick={onToggle}
-          className="!text-gray-400 hover:!text-gray-700 dark:hover:!text-gray-200 shrink-0"
-        />
+          className="w-7 h-7 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-400 hover:text-gray-700 hover:bg-gray-100 dark:hover:text-gray-200 dark:hover:bg-gray-800 shrink-0 transition-colors"
+        >
+          <ChevronsLeft size={16} />
+        </button>
       </Tooltip>
     </div>
   );
@@ -105,6 +103,22 @@ const siderStyle: React.CSSProperties = {
   zIndex: 100,
   transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
 };
+const TOP_GROUP_ICONS: Record<string, React.ReactNode> = {
+  dashboard: <LayoutDashboard size={16} strokeWidth={1.9} />,
+  users_drivers: <Users size={16} strokeWidth={1.9} />,
+  trips: <Route size={16} strokeWidth={1.9} />,
+  plans: <Tags size={16} strokeWidth={1.9} />,
+  support: <LifeBuoy size={16} strokeWidth={1.9} />,
+};
+
+const initialsOf = (name?: string) =>
+  (name || "A")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("") || "A";
+
 const RootLayout: React.FC = () => {
   const dispatch = useAppDispatch();
   const { isAuthenticated, loading, currentUser, role } = useAppSelector((state) => state.auth);
@@ -553,6 +567,18 @@ const RootLayout: React.FC = () => {
     }
   };
 
+  const activeGroupLabel = TOP_LEVEL_GROUPS.find((g) => g.key === activeTopGroup)?.label;
+  const selectedMenuKeys = location.pathname.startsWith("/PricingAndFareRules")
+    ? ["/PricingAndFareRules"]
+    : location.pathname === "/driver-applications" && location.search.includes("view=video_kyc")
+      ? ["/driver-video-kyc"]
+      : [location.pathname];
+  const roleLabel = role === "super_admin" ? "Super admin" : "Admin";
+  const handleLogout = async () => {
+    await dispatch(logoutAsync());
+    navigate("/login");
+  };
+
   // Sidebar items are derived from the module registry — one place to add a page.
   const menuItems = React.useMemo<MenuProps["items"]>(
     () =>
@@ -566,8 +592,8 @@ const RootLayout: React.FC = () => {
       theme={{
         algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: isDarkMode ? "#6175c8" : "#2f408f",
-          colorLink: isDarkMode ? "#8f9fdc" : "#2f408f",
+          colorPrimary: isDarkMode ? "#60a5fa" : "#2563eb",
+          colorLink: isDarkMode ? "#93c5fd" : "#2563eb",
           colorSuccess: "#059669",
           colorWarning: "#d97706",
           colorError: "#e11d48",
@@ -590,8 +616,8 @@ const RootLayout: React.FC = () => {
           },
           Menu: {
             itemBg: "transparent",
-            itemSelectedBg: isDarkMode ? "rgba(97,117,200,0.16)" : "#eef1fb",
-            itemSelectedColor: isDarkMode ? "#bcc7ec" : "#263474",
+            itemSelectedBg: isDarkMode ? "rgba(96,165,250,0.16)" : "#eff6ff",
+            itemSelectedColor: isDarkMode ? "#bfdbfe" : "#1d4ed8",
             itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
             itemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
             itemHoverBg: isDarkMode ? "rgba(255,255,255,0.04)" : "#f3f4f6",
@@ -599,7 +625,7 @@ const RootLayout: React.FC = () => {
             itemMarginInline: 10,
             iconSize: 16,
             itemHeight: 36,
-            horizontalItemSelectedColor: isDarkMode ? "#bcc7ec" : "#263474",
+            horizontalItemSelectedColor: isDarkMode ? "#bfdbfe" : "#1d4ed8",
             horizontalItemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
             activeBarHeight: 2,
           },
@@ -635,30 +661,31 @@ const RootLayout: React.FC = () => {
           {!isMobile && isAuthenticated && location.pathname !== "/login" && (
             <Sider
               style={siderStyle}
-              className="bg-white dark:bg-slate-900"
+              className="bg-white dark:bg-gray-900"
               collapsed={collapsed}
-              width={250}
+              collapsedWidth={72}
+              width={248}
             >
               <div className="flex flex-col h-full bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800">
-                <div className="flex-shrink-0 group">
+                <div className="flex-shrink-0">
                   <Logo collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} isDarkMode={isDarkMode} />
                 </div>
 
-                <div className="flex-grow overflow-y-auto pt-2 pb-6 custom-scrollbar">
+                <nav aria-label={activeGroupLabel || "Section"} className="flex-grow overflow-y-auto overflow-x-hidden pt-3 pb-6 custom-scrollbar">
+                  {!collapsed && activeGroupLabel && (
+                    <p className="m-0 px-5 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">
+                      {activeGroupLabel}
+                    </p>
+                  )}
                   <Menu
                     mode="inline"
+                    inlineIndent={14}
                     style={{ borderRight: 0 }}
-                    selectedKeys={
-                      location.pathname.startsWith("/PricingAndFareRules")
-                        ? ["/PricingAndFareRules"]
-                        : [location.pathname]
-                    }
+                    selectedKeys={selectedMenuKeys}
                     items={menuItems}
-                    className="font-medium text-[13px] vd-side-menu"
+                    className="vd-side-menu"
                   />
-                </div>
-
-
+                </nav>
               </div>
             </Sider>
           )}
@@ -669,8 +696,8 @@ const RootLayout: React.FC = () => {
                 isMobile || !isAuthenticated || location.pathname === "/login"
                   ? 0
                   : collapsed
-                    ? 80
-                    : 250,
+                    ? 72
+                    : 248,
               transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
             }}
             className="bg-[#f6f7f9] dark:bg-[#0b1120]"
@@ -678,7 +705,7 @@ const RootLayout: React.FC = () => {
             {isAuthenticated && location.pathname !== "/login" && (
               <Header
                 style={{
-                  padding: "0 24px",
+                  padding: isMobile ? "0 12px" : "0 20px",
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
@@ -687,45 +714,58 @@ const RootLayout: React.FC = () => {
                   left: 0,
                   right: 0,
                   zIndex: 1000,
-                  height: 64,
+                  height: isMobile ? 56 : 64,
                 }}
                 className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800"
               >
                 <div className="flex-1 flex items-center h-full">
                   {isMobile && (
-                    <div className="flex items-center gap-3">
-                      <Button
-                        type="text"
-                        icon={<MenuOutlined />}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        aria-label="Open menu"
                         onClick={showDrawer}
-                        style={{ fontSize: "16px" }}
-                      />
-                      <img
-                        src={isDarkMode ? logoLight : logoDark}
-                        alt="Logo"
-                        className={`w-8 h-8 object-contain transition-all duration-300`}
-                      />
+                        className="w-9 h-9 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
+                      >
+                        <MenuIcon size={20} />
+                      </button>
+                      <img src={isDarkMode ? logoLight : logoDark} alt="T2Drive" className="w-7 h-7 object-contain" />
+                      {activeGroupLabel && (
+                        <span className="text-[14px] font-semibold text-gray-900 dark:text-gray-50 truncate">{activeGroupLabel}</span>
+                      )}
                     </div>
                   )}
 
                   {!isMobile && (
-                    <Menu
-                      mode="horizontal"
-                      selectedKeys={[activeTopGroup]}
-                      items={TOP_LEVEL_GROUPS.map((group) => ({
-                        key: group.key,
-                        label: <span className="font-semibold text-[14px]">{group.label}</span>,
-                        onClick: () => navigate(group.defaultPath),
-                      }))}
-                      className="border-none bg-transparent flex-1"
-                      style={{ lineHeight: '62px', minWidth: '400px' }}
-                    />
+                    <nav aria-label="Modules" className="flex items-center gap-1 h-full overflow-x-auto no-scrollbar">
+                      {TOP_LEVEL_GROUPS.map((group) => {
+                        const active = activeTopGroup === group.key;
+                        return (
+                          <button
+                            key={group.key}
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => navigate(group.defaultPath)}
+                            className={`relative h-9 px-3 rounded-lg flex items-center gap-2 border-0 cursor-pointer whitespace-nowrap text-[13px] transition-colors ${
+                              active
+                                ? "bg-brand-50 text-brand-700 font-semibold dark:bg-brand-500/15 dark:text-brand-200"
+                                : "bg-transparent text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                            }`}
+                          >
+                            <span className={active ? "text-brand-600 dark:text-brand-300" : "text-gray-400 dark:text-gray-500"}>
+                              {TOP_GROUP_ICONS[group.key]}
+                            </span>
+                            {group.label}
+                          </button>
+                        );
+                      })}
+                    </nav>
                   )}
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "16px", paddingLeft: "16px" }}>
+                <div className="flex items-center gap-2 pl-3 shrink-0">
                   {!isMobile && (
-                    <div className="flex items-center gap-1 pr-1">
+                    <div className="flex items-center gap-0.5">
                       <HeaderIconButton
                         label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
                         onClick={toggleTheme}
@@ -761,6 +801,7 @@ const RootLayout: React.FC = () => {
                     </div>
                   )}
 
+                  {!isMobile && <span aria-hidden className="w-px h-6 bg-gray-200 dark:bg-gray-800 ml-1" />}
                   {!isMobile && (
                     <Dropdown
                       menu={{
@@ -785,10 +826,7 @@ const RootLayout: React.FC = () => {
                             label: <span className="text-[14px]">Logout</span>,
                             icon: <LogoutOutlined className="text-[16px]" />,
                             danger: true,
-                            onClick: async () => {
-                              await dispatch(logoutAsync());
-                              navigate("/login");
-                            },
+                            onClick: handleLogout,
                           },
                         ],
                       }}
@@ -797,32 +835,28 @@ const RootLayout: React.FC = () => {
                     >
                       <button
                         type="button"
-                        className="flex items-center gap-2.5 cursor-pointer border-0 border-l border-solid border-gray-200 dark:border-gray-800 bg-transparent pl-4 ml-1 pr-1 py-1 rounded-r-lg hover:bg-gray-50 dark:hover:bg-gray-800/50"
+                        aria-label="Account menu"
+                        className="flex items-center gap-2.5 cursor-pointer border-0 bg-transparent ml-2 pl-1.5 pr-2 py-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                       >
-                        <Avatar size={32} className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 font-semibold">
-                          {(currentUser?.name || "A").charAt(0).toUpperCase()}
+                        <Avatar size={32} className="!bg-brand-600 !text-white dark:!bg-brand-500 !text-[12px] !font-semibold">
+                          {initialsOf(currentUser?.name)}
                         </Avatar>
-                        <span className="flex flex-col text-left">
-                          <span className="font-semibold text-[13px] text-gray-900 dark:text-gray-50 leading-tight">
+                        <span className="hidden lg:flex flex-col text-left max-w-[160px]">
+                          <span className="font-semibold text-[13px] text-gray-900 dark:text-gray-50 leading-tight truncate">
                             {currentUser?.name || "Admin"}
                           </span>
-                          <span className="text-[11px] text-gray-500 dark:text-gray-400 leading-tight mt-[1px]">
-                            {role === "super_admin" ? "Super admin" : "Admin"}
-                          </span>
+                          <span className="text-[11px] text-gray-500 dark:text-gray-400 leading-tight mt-[1px]">{roleLabel}</span>
                         </span>
+                        <ChevronDown size={14} className="text-gray-400" />
                       </button>
                     </Dropdown>
                   )}
 
                   {isMobile && (
-                    <Button
-                      type="text"
-                      icon={<LogoutOutlined />}
-                      danger
-                      onClick={async () => {
-                        await dispatch(logoutAsync());
-                        navigate("/login");
-                      }}
+                    <HeaderIconButton
+                      label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
+                      onClick={toggleTheme}
+                      icon={isDarkMode ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
                     />
                   )}
                 </div>
@@ -832,7 +866,7 @@ const RootLayout: React.FC = () => {
               <div
                 className={`w-full bg-[#f6f7f9] dark:bg-[#0b1120] overflow-y-auto ${isAuthenticated && location.pathname !== "/login"
                     ? isMobile
-                      ? "pt-16 h-[100dvh]"
+                      ? "pt-14 h-[100dvh]"
                       : "h-[calc(100dvh-64px)]"
                     : "h-[100dvh]"
                   }`}
@@ -844,71 +878,95 @@ const RootLayout: React.FC = () => {
 
           {isAuthenticated && (
             <Drawer
-              title={
-                <div className="flex items-center gap-2">
-                  <img
-                    src={isDarkMode ? logoLight : logoDark}
-                    alt=""
-                    className={`w-8 h-8 object-contain transition-all duration-300`}
-                  />
-                  <span>T2Drive Admin</span>
-                </div>
-              }
               placement="left"
               closable={false}
               onClose={onCloseDrawer}
               open={drawerVisible}
-              width={250}
+              width={280}
+              styles={{ body: { padding: 0 }, header: { display: "none" } }}
+              className="vd-nav-drawer"
             >
               <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  height: "100%",
-                }}
+                className="flex flex-col h-full bg-white dark:bg-gray-900"
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
               >
-                <div className="p-4 border-b border-gray-200 dark:border-slate-800 mb-2">
-                  <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Modules</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TOP_LEVEL_GROUPS.map((group) => (
-                      <div
-                        key={group.key}
-                        onClick={() => {
-                          navigate(group.defaultPath);
-                          onCloseDrawer();
-                        }}
-                        className={`px-3 py-2 text-center text-[13px] rounded-lg cursor-pointer transition-colors ${
-                          activeTopGroup === group.key
-                            ? "bg-brand-600 text-white font-medium"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        {group.label}
-                      </div>
-                    ))}
+                <div className="flex items-center justify-between gap-2 h-14 px-4 border-b border-gray-200 dark:border-gray-800 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img src={isDarkMode ? logoLight : logoDark} alt="" className="w-8 h-8 object-contain" />
+                    <span className="flex flex-col min-w-0">
+                      <span className="font-bold text-[15px] leading-tight text-gray-900 dark:text-gray-50">T2Drive</span>
+                      <span className="text-[11px] leading-tight text-gray-500 dark:text-gray-400">Admin console</span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close menu"
+                    onClick={onCloseDrawer}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="px-3 pt-3 pb-2 shrink-0">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TOP_LEVEL_GROUPS.map((group) => {
+                      const active = activeTopGroup === group.key;
+                      return (
+                        <button
+                          key={group.key}
+                          type="button"
+                          onClick={() => {
+                            navigate(group.defaultPath);
+                            onCloseDrawer();
+                          }}
+                          className={`flex items-center gap-2 px-2.5 h-9 rounded-lg border-0 cursor-pointer text-[12.5px] text-left transition-colors ${
+                            active
+                              ? "bg-brand-50 text-brand-700 font-semibold dark:bg-brand-500/15 dark:text-brand-200"
+                              : "bg-gray-50 text-gray-700 font-medium hover:bg-gray-100 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10"
+                          }`}
+                        >
+                          <span className={active ? "text-brand-600 dark:text-brand-300" : "text-gray-400"}>{TOP_GROUP_ICONS[group.key]}</span>
+                          <span className="truncate">{group.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <div style={{ flex: 1, overflowY: "auto" }}>
+
+                <nav className="flex-1 overflow-y-auto pt-2 pb-4 border-t border-gray-100 dark:border-gray-800 custom-scrollbar">
+                  {activeGroupLabel && (
+                    <p className="m-0 px-5 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">
+                      {activeGroupLabel}
+                    </p>
+                  )}
                   <Menu
-                    mode="vertical"
-                    selectedKeys={
-                      location.pathname.startsWith("/PricingAndFareRules")
-                        ? ["/PricingAndFareRules"]
-                        : [location.pathname]
-                    }
+                    mode="inline"
+                    inlineIndent={14}
+                    style={{ borderRight: 0 }}
+                    selectedKeys={selectedMenuKeys}
                     items={menuItems}
+                    className="vd-side-menu"
+                    onClick={onCloseDrawer}
                   />
-                </div>
-                <div className="p-4 border-t">
-                  <div className="flex items-center gap-3">
-                    <Avatar size="large" icon={<UserOutlined />} />
-                    <div>
-                      <div className="font-medium">{currentUser?.name || "—"}</div>
-                      <div className="text-xs text-gray-500">{currentUser?.email || "—"}</div>
+                </nav>
+
+                <div className="shrink-0 border-t border-gray-200 dark:border-gray-800 p-3">
+                  <div className="flex items-center gap-3 px-1">
+                    <Avatar size={36} className="!bg-brand-600 !text-white dark:!bg-brand-500 !text-[12px] !font-semibold shrink-0">
+                      {initialsOf(currentUser?.name)}
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">{currentUser?.name || "Admin"}</p>
+                      <p className="m-0 text-[11px] text-gray-500 dark:text-gray-400 truncate">{currentUser?.email || roleLabel}</p>
                     </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 mt-3">
+                    <Button size="small" icon={<UserOutlined />} onClick={() => { navigate("/profile"); onCloseDrawer(); }}>Profile</Button>
+                    <Button size="small" icon={<SettingOutlined />} onClick={() => { navigate("/settings"); onCloseDrawer(); }}>Settings</Button>
+                    <Button size="small" danger icon={<LogoutOutlined />} onClick={handleLogout}>Logout</Button>
                   </div>
                 </div>
               </div>

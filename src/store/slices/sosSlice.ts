@@ -42,6 +42,27 @@ export interface SosUserInfo {
   emergency_contacts?: any;
 }
 
+export interface SosLog {
+  id: number;
+  sos_id: string;
+  actor_type: "admin" | "driver" | "customer" | "system" | string;
+  actor_id: string | null;
+  actor_name?: string | null;
+  action: "TRIGGERED" | "ACKNOWLEDGED" | "TAKEN_OVER" | "NOTE" | "RESOLVED" | "CANCELLED" | string;
+  note: string | null;
+  meta: Record<string, unknown> | null;
+  created_at: string;
+}
+
+/** Who is handling an alert (from the API or the SOS_UPDATED event). */
+export interface SosHandling {
+  sos_id: string;
+  acknowledged_by: string | null;
+  acknowledged_by_name: string | null;
+  acknowledged_at: string | null;
+  logs?: SosLog[];
+}
+
 export interface SosAlert {
   sos_id: string;
   driver_id?: string;
@@ -65,6 +86,11 @@ export interface SosAlert {
   trip_details?: TripDetailsInfo;
   user_info?: SosUserInfo;
   trusted_contacts?: TrustedContactInfo[];
+  // Handling
+  acknowledged_by?: string | null;
+  acknowledged_by_name?: string | null;
+  acknowledged_at?: string | null;
+  logs?: SosLog[];
 }
 
 interface SosState {
@@ -101,8 +127,21 @@ const sosSlice = createSlice({
     setSosAlerts: (state, action: PayloadAction<SosAlert[]>) => {
       state.activeAlerts = action.payload;
     },
+    updateSosHandling: (state, action: PayloadAction<SosHandling>) => {
+      const alert = state.activeAlerts.find((a) => a.sos_id === action.payload.sos_id);
+      if (alert) {
+        alert.acknowledged_by = action.payload.acknowledged_by;
+        alert.acknowledged_by_name = action.payload.acknowledged_by_name;
+        alert.acknowledged_at = action.payload.acknowledged_at;
+        if (action.payload.logs) alert.logs = action.payload.logs;
+      }
+    },
+    setSosLogs: (state, action: PayloadAction<{ sos_id: string; logs: SosLog[] }>) => {
+      const alert = state.activeAlerts.find((a) => a.sos_id === action.payload.sos_id);
+      if (alert) alert.logs = action.payload.logs;
+    },
   },
 });
 
-export const { addSosAlert, updateSosLocation, resolveSosAlert, setSosAlerts } = sosSlice.actions;
+export const { addSosAlert, updateSosLocation, resolveSosAlert, setSosAlerts, updateSosHandling, setSosLogs } = sosSlice.actions;
 export default sosSlice.reducer;

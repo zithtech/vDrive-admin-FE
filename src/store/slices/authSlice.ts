@@ -8,6 +8,8 @@ export interface ModulePermissions {
   read: boolean;
   update: boolean;
   delete: boolean;
+  /** Extra action, e.g. pricing.manage = activate or roll back live pricing. */
+  manage?: boolean;
 }
 
 export interface PermissionMap {

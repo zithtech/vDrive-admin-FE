@@ -1,545 +1,434 @@
-import React, { useState, useEffect } from "react";
-import { Card, Row, Col, Typography, Spin, Progress, Space, DatePicker } from "antd";
-import {
-  CustomerServiceOutlined,
-  ClockCircleOutlined,
-  CheckCircleOutlined,
-  AlertOutlined,
-  ThunderboltOutlined,
-  PieChartOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Button, DatePicker, Segmented, Spin, Tooltip } from "antd";
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis } from "recharts";
+import { ChartColumn, CheckCircle2, Clock, Inbox, MessageSquareReply, RefreshCw, Table2, Timer } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import dayjs, { type Dayjs } from "dayjs";
 import axiosIns from "../api/axios";
+import { useTheme } from "../contexts/ThemeContext";
+import { chartChrome } from "../components/DashBoard/chartTheme";
+import { Badge, EmptyState, PageHeader, SectionCard, SegmentedTabs, StatCard } from "../components/ui";
+import { PRIORITY_META, categoryLabel, personOf, shortId, sideOf, type SupportTicket } from "../components/Support/supportUtils";
 
-const { Text } = Typography;
+type Who = "all" | "drivers" | "customers";
+type Range = [Dayjs, Dayjs];
 
+/** Validated with the dataviz palette checker (CVD ΔE ≥ 20, contrast ≥ 3:1) on each surface. */
+const seriesColors = (dark: boolean) => (dark ? { opened: "#60a5fa", resolved: "#10b981" } : { opened: "#3b82f6", resolved: "#059669" });
 
-const CATEGORY_META: Record<string, { label: string; color: string; icon: string }> = {
-  payment: { label: "Payment", color: "#faad14", icon: "💰" },
-  documents: { label: "Documents", color: "#13c2c2", icon: "📄" },
-  app_crash: { label: "App Issue", color: "#f5222d", icon: "🐛" },
-  account: { label: "Account", color: "#722ed1", icon: "👤" },
-  subscription: { label: "Subscription", color: "#2f54eb", icon: "📦" },
-  rides: { label: "Rides", color: "#52c41a", icon: "🚗" },
-  general: { label: "General", color: "#8c8c8c", icon: "❓" },
+const PRESETS: { key: string; label: string; days: number }[] = [
+  { key: "7", label: "7 days", days: 7 },
+  { key: "30", label: "30 days", days: 30 },
+  { key: "90", label: "90 days", days: 90 },
+];
+
+const lastDays = (n: number): Range => [dayjs().subtract(n - 1, "day").startOf("day"), dayjs().endOf("day")];
+
+const duration = (mins: number | null | undefined) => {
+  if (mins === null || mins === undefined || !isFinite(mins)) return "—";
+  if (mins < 1) return "< 1 min";
+  if (mins < 60) return `${Math.round(mins)} min`;
+  if (mins < 60 * 24) return `${(mins / 60).toFixed(mins < 600 ? 1 : 0)} h`;
+  return `${(mins / 1440).toFixed(1)} days`;
 };
 
+const median = (xs: number[]) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+type Ticket = SupportTicket & { resolved_at?: string | null };
+const isDone = (t: Ticket) => t.status === "resolved" || t.status === "closed";
+const doneAt = (t: Ticket) => (isDone(t) ? t.resolved_at || t.updated_at : null);
+const resolutionMins = (t: Ticket) => {
+  const d = doneAt(t);
+  return d ? Math.max(0, dayjs(d).diff(dayjs(t.created_at), "minute")) : null;
+};
+const inRange = (iso: string | null | undefined, r: Range) => !!iso && !dayjs(iso).isBefore(r[0]) && !dayjs(iso).isAfter(r[1]);
+
+/* ───────── Trend tooltip ───────── */
+
+const TrendTip = ({ active, payload, label }: { active?: boolean; payload?: { dataKey: string; value: number; color: string }[]; label?: string }) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 py-2 shadow-sm text-[12px]">
+      <p className="m-0 mb-1 font-medium text-gray-900 dark:text-gray-50">{label}</p>
+      {payload.map((p) => (
+        <p key={p.dataKey} className="m-0 flex items-center gap-2 text-gray-600 dark:text-gray-300">
+          <span className="w-2.5 h-[2px] rounded-full" style={{ background: p.color }} />
+          {p.dataKey === "opened" ? "Opened" : "Resolved"}
+          <b className="ml-auto pl-3 tabular-nums text-gray-900 dark:text-gray-50">{p.value}</b>
+        </p>
+      ))}
+    </div>
+  );
+};
+
+/* ───────── Page ───────── */
+
 const SupportAnalytics: React.FC = () => {
-  const [stats, setStats] = useState<any>(null);
+  const navigate = useNavigate();
+  const { isDarkMode } = useTheme();
+  const chrome = chartChrome(isDarkMode);
+  const colors = seriesColors(isDarkMode);
+
+  const [drivers, setDrivers] = useState<Ticket[]>([]);
+  const [customers, setCustomers] = useState<Ticket[]>([]);
+  const [driverTotal, setDriverTotal] = useState(0);
+  const [firstReply, setFirstReply] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-  const [mainTab, setMainTab] = useState<"ALL" | "OPEN" | "RESOLVED">("ALL");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [dateRange, setDateRange] = useState<any>(null);
+  const [loaded, setLoaded] = useState(false);
 
-  useEffect(() => {
-    fetchStats();
-  }, []);
+  const [who, setWho] = useState<Who>("all");
+  const [preset, setPreset] = useState<string>("30");
+  const [range, setRange] = useState<Range>(() => lastDays(30));
+  const [asTable, setAsTable] = useState(false);
 
-  const fetchStats = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await axiosIns.get("/api/support-management/tickets/stats");
-      setStats(data.data);
-    } catch (error) {
-      console.error("Failed to fetch support stats", error);
+      const [d, c, s] = await Promise.allSettled([
+        axiosIns.get("/api/support-management/tickets", { params: { limit: 1000 } }),
+        axiosIns.get("/api/support-management/tickets/user/all"),
+        axiosIns.get("/api/support-management/tickets/stats", { silent: true } as Parameters<typeof axiosIns.get>[1]),
+      ]);
+      if (d.status === "fulfilled") {
+        setDrivers(d.value.data?.data?.tickets || []);
+        setDriverTotal(Number(d.value.data?.data?.pagination?.total || 0));
+      }
+      if (c.status === "fulfilled") setCustomers(c.value.data?.data || []);
+      if (s.status === "fulfilled") {
+        const v = Number(s.value.data?.data?.avg_response_minutes);
+        setFirstReply(isFinite(v) && v > 0 ? v : null);
+      }
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
-  };
+  }, []);
 
-  if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Spin size="large" />
-      </div>
-    );
-  }
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  if (!stats) {
-    return (
-      <div className="flex h-full items-center justify-center text-slate-400">
-        <Text>Failed to load analytics.</Text>
-      </div>
-    );
-  }
+  const tickets = useMemo(() => (who === "drivers" ? drivers : who === "customers" ? customers : [...drivers, ...customers]), [who, drivers, customers]);
 
-  const { overall, today, categories, avg_response_minutes } = stats;
-  const totalCategories = categories.reduce((sum: number, c: any) => sum + parseInt(c.count), 0);
+  const opened = useMemo(() => tickets.filter((t) => inRange(t.created_at, range)), [tickets, range]);
+  const resolved = useMemo(() => tickets.filter((t) => inRange(doneAt(t), range)), [tickets, range]);
+  const openNow = useMemo(() => tickets.filter((t) => t.status === "open").sort((a, b) => dayjs(a.created_at).valueOf() - dayjs(b.created_at).valueOf()), [tickets]);
+  const medianResolution = useMemo(() => median(resolved.map(resolutionMins).filter((x): x is number => x !== null)), [resolved]);
+  const resolvedShare = opened.length ? Math.round((opened.filter(isDone).length / opened.length) * 100) : null;
+  const oldestMins = openNow.length ? dayjs().diff(dayjs(openNow[0].created_at), "minute") : 0;
 
-  // Filter categories based on search query
-  const filteredCategories = categories.filter((cat: any) => {
-    const meta = CATEGORY_META[cat.category] || CATEGORY_META.general;
-    return meta.label.toLowerCase().includes(searchQuery.toLowerCase());
-  });
+  // Trend: by day up to 60 days, by week beyond.
+  const trend = useMemo(() => {
+    const days = range[1].diff(range[0], "day") + 1;
+    const weekly = days > 60;
+    const unit = weekly ? "week" : "day";
+    const buckets: { key: string; label: string; opened: number; resolved: number }[] = [];
+    let cur = range[0].startOf(unit);
+    while (!cur.isAfter(range[1])) {
+      buckets.push({ key: cur.format("YYYY-MM-DD"), label: weekly ? `Wk of ${cur.format("D MMM")}` : cur.format(days > 14 ? "D MMM" : "ddd D"), opened: 0, resolved: 0 });
+      cur = cur.add(1, unit);
+    }
+    const idx = (iso: string) => buckets.findIndex((b) => b.key === dayjs(iso).startOf(unit).format("YYYY-MM-DD"));
+    opened.forEach((t) => {
+      const i = idx(t.created_at);
+      if (i >= 0) buckets[i].opened++;
+    });
+    resolved.forEach((t) => {
+      const i = idx(doneAt(t) as string);
+      if (i >= 0) buckets[i].resolved++;
+    });
+    return { buckets, weekly };
+  }, [opened, resolved, range]);
 
-  // Calculate stats based on selected view
-  const currentTotal =
-    mainTab === "ALL"
-      ? overall?.total || 0
-      : mainTab === "OPEN"
-        ? overall?.open_count || 0
-        : parseInt(overall?.resolved_count || 0) + parseInt(overall?.closed_count || 0);
+  const topics = useMemo(() => {
+    const map = new Map<string, { key: string; total: number; open: number; mins: number[] }>();
+    opened.forEach((t) => {
+      const k = t.category || "general";
+      const e = map.get(k) ?? { key: k, total: 0, open: 0, mins: [] };
+      e.total++;
+      if (t.status === "open") e.open++;
+      const m = resolutionMins(t);
+      if (m !== null) e.mins.push(m);
+      map.set(k, e);
+    });
+    return [...map.values()].sort((a, b) => b.total - a.total);
+  }, [opened]);
+  const topicMax = topics[0]?.total || 1;
 
-  const currentOpen =
-    mainTab === "ALL"
-      ? overall?.open_count || 0
-      : mainTab === "OPEN"
-        ? overall?.open_count || 0
-        : 0;
+  const priorities = useMemo(
+    () =>
+      (["high", "medium", "low"] as const).map((p) => ({
+        key: p,
+        total: opened.filter((t) => t.priority === p).length,
+        open: openNow.filter((t) => t.priority === p).length,
+      })),
+    [opened, openNow],
+  );
 
-  const currentResolved =
-    mainTab === "ALL"
-      ? parseInt(overall?.resolved_count || 0) + parseInt(overall?.closed_count || 0)
-      : mainTab === "OPEN"
-        ? 0
-        : parseInt(overall?.resolved_count || 0) + parseInt(overall?.closed_count || 0);
-
-  // Today stats based on selected view
-  const todayTotal =
-    mainTab === "ALL"
-      ? today?.today_total || 0
-      : mainTab === "OPEN"
-        ? today?.today_open || 0
-        : today?.today_resolved || 0;
-
-  const todayOpen =
-    mainTab === "ALL"
-      ? today?.today_open || 0
-      : mainTab === "OPEN"
-        ? today?.today_open || 0
-        : 0;
-
-  const todayResolved =
-    mainTab === "ALL"
-      ? today?.today_resolved || 0
-      : mainTab === "OPEN"
-        ? 0
-        : today?.today_resolved || 0;
-
-  const resolutionRate =
-    mainTab === "ALL"
-      ? today?.today_total > 0
-        ? Math.round((parseInt(today.today_resolved || 0) / parseInt(today.today_total)) * 100)
-        : 0
-      : mainTab === "OPEN"
-        ? 0
-        : 100;
+  const truncated = (who !== "customers" && driverTotal > drivers.length) || false;
+  const periodLabel = preset === "custom" ? `${range[0].format("D MMM")} – ${range[1].format("D MMM YYYY")}` : `Last ${PRESETS.find((p) => p.key === preset)?.label}`;
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0 w-full">
-        {/* Title & Description */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <PieChartOutlined className="text-base" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Support Analytics</h1>
-          <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">Real-time overview</p>
-        </div>
+    <div className="vd-page vd-page--scroll">
+      <PageHeader
+        title="Support analytics"
+        description="How many people need help, about what, and how fast the team responds"
+        icon={<ChartColumn size={20} />}
+        actions={
+          <>
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={load} />
+            </Tooltip>
+            <Button icon={<Inbox size={15} />} onClick={() => navigate("/support-tickets")}>
+              Open inbox
+            </Button>
+          </>
+        }
+      />
 
-        <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-          <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-          <input
-            type="text"
-            placeholder="Search issue category..."
-            className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+      <div className="px-4 md:px-6 pb-8 space-y-4">
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-3">
+          <SegmentedTabs<Who>
+            items={[
+              { key: "all", label: "Everyone" },
+              { key: "drivers", label: "Drivers" },
+              { key: "customers", label: "Riders" },
+            ]}
+            value={who}
+            onChange={setWho}
           />
-          <div className="absolute right-3">
-            <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-              ⌘K
-            </span>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <Segmented
+              value={preset}
+              onChange={(v) => {
+                const p = PRESETS.find((x) => x.key === v);
+                setPreset(String(v));
+                if (p) setRange(lastDays(p.days));
+              }}
+              options={[...PRESETS.map((p) => ({ value: p.key, label: p.label })), { value: "custom", label: "Custom" }]}
+            />
+            {preset === "custom" && (
+              <DatePicker.RangePicker
+                value={range}
+                allowClear={false}
+                disabledDate={(d) => d.isAfter(dayjs().endOf("day"))}
+                onChange={(d) => d?.[0] && d?.[1] && setRange([d[0].startOf("day"), d[1].endOf("day")])}
+              />
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-100 dark:border-emerald-500/20">
-            <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-            <span className="text-[11px] font-black tracking-widest uppercase">
-              {filteredCategories.length} CATEGORIES
-            </span>
-          </div>
+        {truncated && (
+          <p className="m-0 rounded-lg bg-amber-50 dark:bg-amber-500/10 px-3 py-2 text-[12.5px] text-amber-800 dark:text-amber-300">
+            Showing the latest {drivers.length.toLocaleString("en-IN")} of {driverTotal.toLocaleString("en-IN")} driver tickets — older ones aren't counted.
+          </p>
+        )}
 
-          <button
-            onClick={() => fetchStats()}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all shrink-0"
-          >
-            <ReloadOutlined className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/25">
-        {/* ─── Left Sidebar Panel ─────────────────────────────────────── */}
-        <div className="w-[220px] flex-shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-y-auto custom-scrollbar">
-          {/* Sidenav views section */}
-          <div className="flex flex-col gap-1 pt-6 px-4">
-            <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5">
-              Views
-            </span>
-
-            {/* View: All Issues */}
-            <div
-              onClick={() => setMainTab("ALL")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "ALL"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <PieChartOutlined className="text-xs" />
-                <span>All Issues</span>
-              </div>
-              <span
-                className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "ALL"
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                  }`}
-              >
-                {overall?.total || 0}
-              </span>
-            </div>
-
-            {/* View: Open Tickets */}
-            <div
-              onClick={() => setMainTab("OPEN")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "OPEN"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <AlertOutlined className="text-xs" />
-                <span>Open Tickets</span>
-              </div>
-              <span
-                className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "OPEN"
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                  }`}
-              >
-                {overall?.open_count || 0}
-              </span>
-            </div>
-
-            {/* View: Resolved */}
-            <div
-              onClick={() => setMainTab("RESOLVED")}
-              className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "RESOLVED"
-                ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                }`}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <CheckCircleOutlined className="text-xs" />
-                <span>Resolved</span>
-              </div>
-              <span
-                className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${mainTab === "RESOLVED"
-                  ? "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300"
-                  : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                  }`}
-              >
-                {parseInt(overall?.resolved_count || 0) + parseInt(overall?.closed_count || 0)}
-              </span>
-            </div>
-          </div>
-
-
+        {/* KPIs */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+          <StatCard label="New tickets" value={opened.length} icon={<Inbox size={18} />} tone="brand" hint={periodLabel} loading={!loaded} />
+          <StatCard
+            label="Resolved"
+            value={resolved.length}
+            icon={<CheckCircle2 size={18} />}
+            tone="green"
+            hint={resolvedShare === null ? "In this period" : `${resolvedShare}% of new tickets closed`}
+            loading={!loaded}
+          />
+          <StatCard
+            label="Open right now"
+            value={openNow.length}
+            icon={<Clock size={18} />}
+            tone={openNow.length ? (oldestMins > 1440 ? "red" : "amber") : "gray"}
+            hint={openNow.length ? `Oldest waiting ${duration(oldestMins)}` : "Inbox is clear"}
+            loading={!loaded}
+          />
+          <StatCard label="Typical time to resolve" value={duration(medianResolution)} icon={<Timer size={18} />} tone="sky" hint="Median, tickets resolved in period" loading={!loaded} />
+          <StatCard label="Avg first reply" value={duration(firstReply)} icon={<MessageSquareReply size={18} />} tone="gray" hint="Driver tickets, all time" loading={!loaded} />
         </div>
 
-        {/* ─── Right Content Area ─────────────────────────────────────── */}
-        <div className="flex-grow flex flex-col min-w-0 relative h-full">
-          <div className="flex-grow flex flex-col p-3 overflow-y-auto custom-scrollbar gap-2 pb-20">
-
-
-            {/* Row 1: Key Metrics */}
-            <Row gutter={[16, 16]}>
-              <Col xs={24} sm={12} lg={6}>
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden ">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 z-10 rounded-lg`}>
-                        <CustomerServiceOutlined />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        Total Tickets
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {currentTotal}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          tickets
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none text-blue-600 dark:text-blue-400`}>
-                      <CustomerServiceOutlined />
-                    </div>
-                  </div>
-                </div>
-              </Col>
-
-              <Col xs={24} sm={12} lg={6}>
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden ">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base bg-amber-50 dark:bg-amber-500/10 text-amber-500 dark:text-amber-400 z-10 rounded-lg`}>
-                        <AlertOutlined />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        Open Now
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {currentOpen}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          active
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none text-amber-500 dark:text-amber-400`}>
-                      <AlertOutlined />
-                    </div>
-                  </div>
-                </div>
-              </Col>
-
-              <Col xs={24} sm={12} lg={6}>
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden ">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 z-10 rounded-lg`}>
-                        <CheckCircleOutlined />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        Resolved
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {currentResolved}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          closed
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none text-emerald-600 dark:text-emerald-400`}>
-                      <CheckCircleOutlined />
-                    </div>
-                  </div>
-                </div>
-              </Col>
-
-              <Col xs={24} sm={12} lg={6}>
-                <div className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden ">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 flex items-center justify-center text-base bg-rose-50 dark:bg-rose-500/10 text-rose-500 dark:text-rose-400 z-10 rounded-lg`}>
-                        <ThunderboltOutlined />
-                      </div>
-                      <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                        Avg Response
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between mt-2 z-10">
-                    <div className="flex flex-col">
-                      <div className="flex items-baseline gap-1.5">
-                        <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                          {avg_response_minutes ? `${avg_response_minutes}m` : "N/A"}
-                        </h3>
-                        <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                          response time
-                        </span>
-                      </div>
-                    </div>
-                    {/* Background Icon */}
-                    <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none text-rose-600 dark:text-rose-400`}>
-                      <ThunderboltOutlined />
-                    </div>
-                  </div>
-                </div>
-              </Col>
-            </Row>
-
-            {/* Filters Toolbar */}
-            <div className="flex items-center gap-4 py-1 px-2 border-y border-slate-100 dark:border-slate-800/80 mb-2 mt-2 bg-slate-50/50 dark:bg-slate-900/50 px-4 rounded-none">
-              <div className="flex items-center gap-3">
-                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                  Timeframe:
-                </span>
-                <DatePicker.RangePicker
-                  value={dateRange}
-                  onChange={setDateRange}
-                  className="w-64 text-xs premium-range-picker-sidebar"
-                  placeholder={["Start Date", "End Date"]}
-                />
-              </div>
+        {/* Trend */}
+        <SectionCard
+          title="Opened vs resolved"
+          description={trend.weekly ? "Per week" : "Per day"}
+          action={
+            <Tooltip title={asTable ? "Show chart" : "Show as table"}>
+              <Button size="small" type="text" aria-pressed={asTable} aria-label={asTable ? "Show chart" : "Show as table"} icon={asTable ? <ChartColumn size={14} /> : <Table2 size={14} />} onClick={() => setAsTable((v) => !v)} />
+            </Tooltip>
+          }
+        >
+          {!loaded ? (
+            <div className="h-[260px] flex items-center justify-center">
+              <Spin />
             </div>
+          ) : !opened.length && !resolved.length ? (
+            <div className="h-[260px] flex items-center justify-center">
+              <EmptyState icon={<ChartColumn size={20} />} title="No tickets in this period" description="Try a longer date range." />
+            </div>
+          ) : asTable ? (
+            <div className="max-h-[260px] overflow-y-auto custom-scrollbar">
+              <table className="w-full text-[12.5px]">
+                <thead className="sticky top-0 bg-white dark:bg-[#111827]">
+                  <tr className="text-left text-gray-500 dark:text-gray-400">
+                    <th className="py-1.5 font-medium">{trend.weekly ? "Week" : "Day"}</th>
+                    <th className="py-1.5 font-medium text-right">Opened</th>
+                    <th className="py-1.5 font-medium text-right">Resolved</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trend.buckets.map((b) => (
+                    <tr key={b.key} className="border-t border-gray-100 dark:border-gray-800">
+                      <td className="py-1.5 text-gray-700 dark:text-gray-300">{b.label}</td>
+                      <td className="py-1.5 text-right tabular-nums text-gray-900 dark:text-gray-100">{b.opened}</td>
+                      <td className="py-1.5 text-right tabular-nums text-gray-900 dark:text-gray-100">{b.resolved}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div
+              className="h-[260px]"
+              role="img"
+              aria-label={`Line chart. ${opened.length} tickets opened and ${resolved.length} resolved, ${periodLabel.toLowerCase()}. Use "Show as table" for each ${trend.weekly ? "week" : "day"}.`}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trend.buckets} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke={chrome.grid} />
+                  <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: chrome.axis, fontSize: 12 }} dy={8} minTickGap={16} />
+                  <YAxis axisLine={false} tickLine={false} tick={{ fill: chrome.axis, fontSize: 12 }} allowDecimals={false} />
+                  <ChartTip content={<TrendTip />} cursor={{ stroke: chrome.axis, strokeWidth: 1, strokeDasharray: "4 4" }} />
+                  <Legend
+                    verticalAlign="top"
+                    align="right"
+                    height={28}
+                    iconType="plainline"
+                    formatter={(v: string) => <span className="text-[12px] text-gray-600 dark:text-gray-300">{v === "opened" ? "Opened" : "Resolved"}</span>}
+                  />
+                  {(["opened", "resolved"] as const).map((k) => (
+                    <Line
+                      key={k}
+                      type="monotone"
+                      dataKey={k}
+                      stroke={colors[k]}
+                      strokeWidth={2}
+                      dot={trend.buckets.length <= 31 ? { r: 4, strokeWidth: 2, fill: chrome.surface, stroke: colors[k] } : false}
+                      activeDot={{ r: 6, strokeWidth: 2, stroke: chrome.surface, fill: colors[k] }}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </SectionCard>
 
-            {/* Row 2: Today + Category Breakdown */}
-            <Row gutter={[16, 16]}>
-              {/* Today's Summary Card */}
-              <Col xs={24} lg={8}>
-                <Card
-                  className="border border-slate-100 dark:border-slate-800 shadow-sm h-full !bg-white dark:!bg-slate-900 rounded-none"
-                  title={
-                    <div className="flex items-center gap-2">
-                      <ClockCircleOutlined className="text-blue-600 dark:text-blue-400 text-xs" />
-                      <span className="font-extrabold text-xs uppercase tracking-tight dark:text-slate-100">Today's Summary</span>
-                    </div>
-                  }
-                  styles={{ body: { padding: "16px" } }}
-                >
-                  <Space direction="vertical" className="w-full" size="middle">
-                    <div className="flex justify-between items-center">
-                      <Text className="text-slate-500 dark:text-slate-400 font-bold text-xs">
-                        New Tickets
-                      </Text>
-                      <span className="inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400 rounded-none">
-                        {todayTotal}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <Text className="text-slate-500 dark:text-slate-400 font-bold text-xs">
-                        Active
-                      </Text>
-                      <span className="inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400 rounded-none">
-                        {todayOpen}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <Text className="text-slate-500 dark:text-slate-400 font-bold text-xs">
-                        Resolved
-                      </Text>
-                      <span className="inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 rounded-none">
-                        {todayResolved}
-                      </span>
-                    </div>
-                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-                      <Text className="text-[10px] uppercase font-bold text-slate-400 block mb-2 dark:text-slate-500">
-                        Resolution Rate
-                      </Text>
-                      <Progress
-                        percent={resolutionRate}
-                        strokeColor={{ from: "#3b82f6", to: "#10b981" }}
-                        className="!mb-0"
-                      />
-                    </div>
-                  </Space>
-                </Card>
-              </Col>
-
-              {/* Category Breakdown Card */}
-              <Col xs={24} lg={16}>
-                <Card
-                  className="border border-slate-100 dark:border-slate-800 shadow-sm h-full !bg-white dark:!bg-slate-900 rounded-none"
-                  title={
-                    <div className="flex items-center gap-2">
-                      <PieChartOutlined className="text-blue-600 dark:text-blue-400 text-xs" />
-                      <span className="font-extrabold text-xs uppercase tracking-tight dark:text-slate-100">Issue Categories</span>
-                    </div>
-                  }
-                  styles={{ body: { padding: "16px" } }}
-                >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {filteredCategories.map((cat: any) => {
-                      const meta = CATEGORY_META[cat.category] || CATEGORY_META.general;
-                      const percent =
-                        totalCategories > 0
-                          ? Math.round((parseInt(cat.count) / totalCategories) * 100)
-                          : 0;
-                      return (
-                        <div
-                          key={cat.category}
-                          className="flex items-center gap-2 p-3 rounded-none bg-slate-50/70 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 hover:bg-slate-100/50 dark:hover:bg-slate-800/80 transition-colors"
-                        >
-                          <div className="text-2xl">{meta.icon}</div>
-                          <div className="flex-grow">
-                            <div className="flex justify-between items-center mb-1">
-                              <Text className="font-extrabold text-xs dark:text-slate-200">
-                                {meta.label}
-                              </Text>
-                              <Text className="text-[10px] font-bold text-slate-400 dark:text-slate-500">
-                                {cat.count} tickets
-                              </Text>
+        <div className="grid grid-cols-1 xl:grid-cols-[1.5fr_1fr] gap-4">
+          {/* Topics */}
+          <SectionCard title="What people need help with" description={`New tickets by topic · ${periodLabel.toLowerCase()}`} bodyClassName="p-0">
+            {!topics.length ? (
+              <div className="py-10">
+                <EmptyState icon={<Inbox size={20} />} title="No tickets in this period" />
+              </div>
+            ) : (
+              <table className="w-full text-[12.5px]">
+                <thead>
+                  <tr className="text-left text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-800">
+                    <th className="px-4 py-2 font-medium">Topic</th>
+                    <th className="px-2 py-2 font-medium w-[38%]">
+                      <span className="sr-only">Share</span>
+                    </th>
+                    <th className="px-2 py-2 font-medium text-right">Tickets</th>
+                    <th className="px-2 py-2 font-medium text-right">Still open</th>
+                    <th className="px-4 py-2 font-medium text-right">Typical fix</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topics.map((t) => {
+                    const pct = Math.round((t.total / opened.length) * 100);
+                    return (
+                      <tr key={t.key} className="border-b last:border-0 border-gray-100 dark:border-gray-800">
+                        <td className="px-4 py-2.5 font-medium text-gray-900 dark:text-gray-100">{categoryLabel(t.key)}</td>
+                        <td className="px-2 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1 h-2 rounded-full bg-gray-100 dark:bg-white/5 overflow-hidden">
+                              <div className="h-full rounded-full" style={{ width: `${(t.total / topicMax) * 100}%`, background: colors.opened }} />
                             </div>
-                            <Progress
-                              percent={percent}
-                              showInfo={false}
-                              strokeColor={meta.color}
-                              size="small"
-                              className="!mb-0"
-                            />
+                            <span className="w-9 text-right tabular-nums text-gray-500 dark:text-gray-400">{pct}%</span>
                           </div>
-                          <Text className="text-[10px] font-black text-slate-500 dark:text-slate-400 min-w-[30px] text-right">
-                            {percent}%
-                          </Text>
-                        </div>
-                      );
-                    })}
-                    {filteredCategories.length === 0 && (
-                      <div className="col-span-2 text-center text-slate-400 py-8">
-                        No categories found matching "{searchQuery}".
-                      </div>
-                    )}
+                        </td>
+                        <td className="px-2 py-2.5 text-right tabular-nums text-gray-900 dark:text-gray-100">{t.total}</td>
+                        <td className={`px-2 py-2.5 text-right tabular-nums ${t.open ? "text-amber-700 dark:text-amber-400 font-medium" : "text-gray-400"}`}>{t.open || "—"}</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-gray-700 dark:text-gray-300">{duration(median(t.mins))}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </SectionCard>
+
+          <div className="space-y-4">
+            {/* Priority */}
+            <SectionCard title="By priority" description="New in period · open right now">
+              <dl className="m-0 space-y-2.5">
+                {priorities.map((p) => (
+                  <div key={p.key} className="flex items-center gap-3">
+                    <dt className="w-24 shrink-0">
+                      <Badge tone={PRIORITY_META[p.key].tone} dot>
+                        {PRIORITY_META[p.key].label}
+                      </Badge>
+                    </dt>
+                    <dd className="m-0 flex-1 flex items-center justify-between text-[12.5px]">
+                      <span className="tabular-nums text-gray-900 dark:text-gray-100">
+                        <b>{p.total}</b> <span className="text-gray-500 dark:text-gray-400">new</span>
+                      </span>
+                      <span className={`tabular-nums ${p.open ? "text-amber-700 dark:text-amber-400" : "text-gray-400"}`}>{p.open} open</span>
+                    </dd>
                   </div>
-                </Card>
-              </Col>
-            </Row>
+                ))}
+              </dl>
+            </SectionCard>
+
+            {/* Oldest open */}
+            <SectionCard title="Waiting longest" description="Open tickets, oldest first" bodyClassName="p-1.5">
+              {!openNow.length ? (
+                <p className="m-0 px-3 py-6 text-center text-[12.5px] text-gray-400">No open tickets — everyone has been helped.</p>
+              ) : (
+                <ul className="m-0 p-0 list-none">
+                  {openNow.slice(0, 6).map((t) => {
+                    const mins = dayjs().diff(dayjs(t.created_at), "minute");
+                    return (
+                      <li key={t.id}>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/support-tickets?ticketId=${t.id}`)}
+                          className="w-full text-left flex items-center gap-3 px-2.5 py-2 rounded-lg border-0 bg-transparent hover:bg-gray-50 dark:hover:bg-white/[0.04] cursor-pointer"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-medium text-gray-900 dark:text-gray-100 truncate">{t.subject}</span>
+                            <span className="block text-[12px] text-gray-500 dark:text-gray-400 truncate">
+                              {personOf(t).name} · {sideOf(t) === "drivers" ? "Driver" : "Rider"} · {shortId(t.id)}
+                            </span>
+                          </span>
+                          <span className={`shrink-0 text-[12px] tabular-nums font-medium ${mins > 1440 ? "text-rose-600 dark:text-rose-400" : mins > 120 ? "text-amber-600 dark:text-amber-400" : "text-gray-500"}`}>
+                            {duration(mins)}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </SectionCard>
           </div>
         </div>
       </div>
-
-      <style>{`
-        /* Enforce sharp zero-radius layout rules */
-        .ant-card,
-        .ant-progress-inner,
-        .ant-progress-bg,
-        .ant-tag {
-          border-radius: 0px !important;
-        }
-        .dark .ant-card-head {
-          border-bottom-color: #1e293b !important;
-        }
-
-        /* Sidebar input styling overrides */
-        .premium-range-picker-sidebar.ant-picker {
-          border-radius: 8px !important;
-          border-color: #cbd5e1 !important;
-          padding: 4px 8px !important;
-          height: 34px !important;
-        }
-        .dark .premium-range-picker-sidebar.ant-picker {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-        }
-        .dark .premium-range-picker-sidebar.ant-picker .ant-picker-input > input {
-          color: #f1f5f9 !important;
-        }
-      `}</style>
     </div>
   );
 };

@@ -38,7 +38,8 @@ const initialState: TaxState = {
 
 export const fetchTaxes = createAsyncThunk("tax/fetchTaxes", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosIns.get("/api/taxes");
+    // The API pages at 10 by default; ask for all of them (there are only ever a handful).
+    const response = await axiosIns.get("/api/taxes", { params: { page: 1, limit: 500 } });
     return response.data?.data || response.data;
   } catch (error: any) {
     return rejectWithValue(error.response?.data?.message || "Failed to fetch taxes");
