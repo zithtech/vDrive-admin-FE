@@ -10,6 +10,7 @@ import { formatStatusLabel } from "../../utils/driverStatus";
 import { useDispatch, useSelector } from "react-redux";
 import type { AppDispatch, RootState } from "../../store";
 import { useHasPermission } from "../../hooks/usePermission";
+import CallHistory from "../Calls/CallHistory";
 import {
   blockCustomer,
   unblockCustomer,
@@ -87,6 +88,7 @@ const CustomerDetails: React.FC<CustomerDetailsProps> = ({
   const { actionLoading } = useSelector((state: RootState) => state.customers);
   const canUpdateCustomer = useHasPermission("customers", "update");
   const canDeleteCustomer = useHasPermission("customers", "delete");
+  const canSeeCalls = useHasPermission("support_tickets", "read");
 
   if (!customer) return null;
 
@@ -371,6 +373,8 @@ const CustomerDetails: React.FC<CustomerDetailsProps> = ({
             <Field label="Last updated" value={fmt(customer.updated_at)} />
           </dl>
         </SectionCard>
+
+        {canSeeCalls && customer.id && <CallHistory party="user" personId={customer.id} phone={customer.phone_number} />}
       </div>
     </Drawer>
   );

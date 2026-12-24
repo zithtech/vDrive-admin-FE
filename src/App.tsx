@@ -1,6 +1,7 @@
-import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo } from "react";
+import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo, useRef } from "react";
 import { logger } from "./utils/logger";
 import axiosIns from "./api/axios";
+import { supportApi } from "./api/supportApi";
 import { Moon, Sun, UserPlus, ShieldCheck, Headphones, ChevronDown, ChevronsLeft, LayoutDashboard, Users, Route, Tags, LifeBuoy, Menu as MenuIcon, X } from "lucide-react";
 import { HeaderIconButton } from "./components/ui";
 
@@ -124,6 +125,8 @@ const RootLayout: React.FC = () => {
   const { isAuthenticated, loading, currentUser, role } = useAppSelector((state) => state.auth);
   const { drivers } = useAppSelector((state: any) => state.drivers);
   const location = useLocation();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
   const { isDarkMode, toggleTheme } = useTheme();
 
   const activeTopGroup = useMemo(() => getTopGroupByPath(location.pathname), [location.pathname]);
@@ -140,6 +143,7 @@ const RootLayout: React.FC = () => {
   }, [drivers]);
 
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
+  const refreshTicketCountRef = useRef<() => void>(() => undefined);
   const [pendingVerificationsCount, setPendingVerificationsCount] = useState(0);
   const [videoKycModalOpen, setVideoKycModalOpen] = useState(false);
   const [activeKycSession, setActiveKycSession] = useState<KycSessionData | null>(null);
@@ -157,16 +161,13 @@ const RootLayout: React.FC = () => {
     const fetchTicketCount = async () => {
       if (!canReadSupportTickets) return;
       try {
-        const { data: tickets } = await axiosIns.get("/api/support-management/tickets", {
-          silent: true,
-        } as any);
-        if (tickets?.data?.tickets) {
-          setOpenTicketsCount(tickets.data.tickets.filter((t: any) => t.status === "open").length);
-        }
+        const counts = await supportApi.counts();
+        if (counts) setOpenTicketsCount(counts.driver.active + counts.user.active);
       } catch (e) {
         console.error("Failed to fetch support ticket count", e);
       }
     };
+    refreshTicketCountRef.current = fetchTicketCount;
 
     const fetchPendingVerifications = async () => {
       if (!canReadTripVerifications) return;
@@ -236,45 +237,47 @@ const RootLayout: React.FC = () => {
 
     socket.on("driver_event", handleDriverEvent);
 
-    socket.on("newSupportMessageNotification", (data: any) => {
+    // Support: keep the badge honest and toast new messages unless the inbox is already open.
+    let countTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshTicketCount = () => {
+      clearTimeout(countTimer);
+      countTimer = setTimeout(() => refreshTicketCountRef.current(), 800);
+    };
+    const onSupportMessage = (data: { message?: string; ticketId?: string; ticket_id?: string }) => {
+      if (pathnameRef.current.startsWith("/support-tickets")) return;
       notificationApi?.info({
-        message: "New Support Message",
-        description: data.message,
+        message: "New support message",
+        description: data?.message,
         placement: "bottomRight",
         duration: 4,
-        onClick: () => navigate(`/support-tickets?ticketId=${data.ticketId}`),
+        onClick: () => navigate(`/support-tickets?ticketId=${data?.ticketId ?? data?.ticket_id}`),
       });
-    });
+    };
+    socket.on("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+    socket.on("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+    socket.on("ADMIN_SUPPORT_TICKET_UPDATED", refreshTicketCount);
 
     socket.on("ADMIN_TRIP_VERIFICATION_REQUESTED", () => {
       setPendingVerificationsCount((prev) => prev + 1);
     });
 
-    socket.on("ADMIN_SUPPORT_TICKET_CLOSED", () => {
-      setOpenTicketsCount((prev) => Math.max(0, prev - 1));
-    });
+    socket.on("ADMIN_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+    socket.on("ADMIN_USER_SUPPORT_TICKET_CLOSED", refreshTicketCount);
 
-    socket.on("ADMIN_SUPPORT_TICKET_ALERT", (newTicket: any) => {
-      setOpenTicketsCount((prev) => prev + 1);
+    const onNewTicket = (who: "driver" | "rider") => (newTicket: { id?: string; subject?: string }) => {
+      refreshTicketCount();
       notificationApi?.info({
-        message: "New Driver Support Ticket",
-        description: newTicket.subject || "A driver has created a new support ticket.",
+        message: who === "driver" ? "Driver needs support" : "Rider needs support",
+        description: newTicket?.subject || `A ${who} asked to talk to an agent.`,
         placement: "topRight",
         duration: 5,
-        onClick: () => navigate(`/support-tickets?ticketId=${newTicket.id}`),
+        onClick: () => navigate(`/support-tickets?ticketId=${newTicket?.id}`),
       });
-    });
-
-    socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", (newTicket: any) => {
-      setOpenTicketsCount((prev) => prev + 1);
-      notificationApi?.info({
-        message: "New Customer Support Ticket",
-        description: newTicket.subject || "A customer has created a new support ticket.",
-        placement: "topRight",
-        duration: 5,
-        onClick: () => navigate(`/support-tickets?ticketId=${newTicket.id}`),
-      });
-    });
+    };
+    const onDriverTicket = onNewTicket("driver");
+    const onRiderTicket = onNewTicket("rider");
+    socket.on("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+    socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", onRiderTicket);
 
     socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: any) => {
       logger.info("📹 [Socket] Incoming Video KYC Request:", kycData);
@@ -322,11 +325,16 @@ const RootLayout: React.FC = () => {
 
     return () => {
       socket.off("driver_event", handleDriverEvent);
-      socket.off("newSupportMessageNotification");
+      clearTimeout(countTimer);
+      socket.off("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+      socket.off("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+      socket.off("ADMIN_SUPPORT_TICKET_UPDATED", refreshTicketCount);
       socket.off("ADMIN_TRIP_VERIFICATION_REQUESTED");
-      socket.off("ADMIN_SUPPORT_TICKET_CLOSED");
-      socket.off("ADMIN_SUPPORT_TICKET_ALERT");
-      socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT");
+      // Named handlers: a bare off() here would also strip the Support page's own listeners.
+      socket.off("ADMIN_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+      socket.off("ADMIN_USER_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+      socket.off("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+      socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT", onRiderTicket);
       socket.off("ADMIN_NEW_VIDEO_KYC_REQUEST");
       socket.off("ADMIN_VIDEO_KYC_CANCELLED");
       socket.off("VIDEO_KYC_CALL_ACCEPTED");

@@ -7,8 +7,10 @@ import dayjs, { type Dayjs } from "dayjs";
 import axiosIns from "../api/axios";
 import { useTheme } from "../contexts/ThemeContext";
 import { chartChrome } from "../components/DashBoard/chartTheme";
-import { Badge, EmptyState, PageHeader, SectionCard, SegmentedTabs, StatCard } from "../components/ui";
-import { PRIORITY_META, categoryLabel, personOf, shortId, sideOf, type SupportTicket } from "../components/Support/supportUtils";
+import { Badge, EmptyState, MiniStat, PageHeader, SectionCard, SegmentedTabs, StatCard } from "../components/ui";
+import { callsApi } from "../api/callsApi";
+import { durationLabel, type CallSummary } from "../components/Calls/callUtils";
+import { PRIORITY_META, categoryLabel, isOpen, personOf, shortId, sideOf, type SupportTicket } from "../components/Support/supportUtils";
 
 type Who = "all" | "drivers" | "customers";
 type Range = [Dayjs, Dayjs];
@@ -109,15 +111,22 @@ const SupportAnalytics: React.FC = () => {
     }
   }, []);
 
+  // Phone desk figures (today). Hidden if the call service isn't available.
+  const [calls, setCalls] = useState<CallSummary | null>(null);
+  const loadCalls = useCallback(() => {
+    callsApi.summary().then(setCalls).catch(() => setCalls(null));
+  }, []);
+
   useEffect(() => {
     load();
-  }, [load]);
+    loadCalls();
+  }, [load, loadCalls]);
 
   const tickets = useMemo(() => (who === "drivers" ? drivers : who === "customers" ? customers : [...drivers, ...customers]), [who, drivers, customers]);
 
   const opened = useMemo(() => tickets.filter((t) => inRange(t.created_at, range)), [tickets, range]);
   const resolved = useMemo(() => tickets.filter((t) => inRange(doneAt(t), range)), [tickets, range]);
-  const openNow = useMemo(() => tickets.filter((t) => t.status === "open").sort((a, b) => dayjs(a.created_at).valueOf() - dayjs(b.created_at).valueOf()), [tickets]);
+  const openNow = useMemo(() => tickets.filter((t) => isOpen(t)).sort((a, b) => dayjs(a.created_at).valueOf() - dayjs(b.created_at).valueOf()), [tickets]);
   const medianResolution = useMemo(() => median(resolved.map(resolutionMins).filter((x): x is number => x !== null)), [resolved]);
   const resolvedShare = opened.length ? Math.round((opened.filter(isDone).length / opened.length) * 100) : null;
   const oldestMins = openNow.length ? dayjs().diff(dayjs(openNow[0].created_at), "minute") : 0;
@@ -151,7 +160,7 @@ const SupportAnalytics: React.FC = () => {
       const k = t.category || "general";
       const e = map.get(k) ?? { key: k, total: 0, open: 0, mins: [] };
       e.total++;
-      if (t.status === "open") e.open++;
+      if (isOpen(t)) e.open++;
       const m = resolutionMins(t);
       if (m !== null) e.mins.push(m);
       map.set(k, e);
@@ -182,7 +191,7 @@ const SupportAnalytics: React.FC = () => {
         actions={
           <>
             <Tooltip title="Refresh">
-              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={load} />
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={() => { load(); loadCalls(); }} />
             </Tooltip>
             <Button icon={<Inbox size={15} />} onClick={() => navigate("/support-tickets")}>
               Open inbox
@@ -426,6 +435,25 @@ const SupportAnalytics: React.FC = () => {
                 </ul>
               )}
             </SectionCard>
+
+            {calls && (
+              <SectionCard
+                title="Phone desk"
+                description="Today · callbacks right now"
+                action={
+                  <Button size="small" type="link" className="!px-0" onClick={() => navigate("/support-calls")}>
+                    Open calls
+                  </Button>
+                }
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <MiniStat label="Calls today" value={calls.calls_today} hint={`${calls.resolved_today} sorted`} />
+                  <MiniStat label="Not reached" value={calls.missed_today} tone={calls.missed_today ? "amber" : "gray"} hint="No answer or busy" />
+                  <MiniStat label="Callbacks due" value={calls.callbacks_due} tone={calls.callbacks_due ? "red" : "gray"} hint={`${calls.callbacks_open} booked in all`} />
+                  <MiniStat label="Avg call" value={durationLabel(calls.avg_duration_7d)} hint="Last 7 days" />
+                </div>
+              </SectionCard>
+            )}
           </div>
         </div>
       </div>

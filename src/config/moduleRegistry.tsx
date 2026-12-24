@@ -13,6 +13,7 @@ import {
   MapPinned,
   MinusCircle,
   Percent,
+  PhoneCall,
   PhoneOutgoing,
   ReceiptText,
   Route,
@@ -131,6 +132,7 @@ const Notifications = lazy(() => import("../pages/Notifications"));
 const SupportTickets = lazy(() => import("../pages/SupportTickets"));
 const SosHandle = lazy(() => import("../pages/SosHandle"));
 const SupportAnalytics = lazy(() => import("../pages/SupportAnalytics"));
+const SupportCalls = lazy(() => import("../pages/SupportCalls"));
 const CustomerEnquiries = lazy(() => import("../pages/CustomerEnquiries"));
 const SosHistory = lazy(() => import("../pages/SosHistory"));
 
@@ -523,6 +525,18 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       label: <Link to="/support-tickets">Tickets</Link>,
       key: "/support-tickets",
       icon: <LifeBuoy size={16} strokeWidth={1.9} />,
+    },
+  },
+
+  // Support Calls (phone desk, gated by `support_tickets`)
+  {
+    topGroup: "support",
+    rbacModule: "support_tickets",
+    route: { path: "support-calls", element: protect("support_tickets", <SupportCalls />) },
+    menu: {
+      label: <Link to="/support-calls">Calls</Link>,
+      key: "/support-calls",
+      icon: <PhoneCall size={16} strokeWidth={1.9} />,
     },
   },
 

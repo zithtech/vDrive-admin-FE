@@ -2,7 +2,7 @@ import dayjs from "dayjs";
 import type { Tone } from "../ui";
 
 export type Side = "drivers" | "customers";
-export type TicketStatus = "open" | "resolved" | "closed";
+export type TicketStatus = "open" | "in_progress" | "resolved" | "closed";
 
 export interface SupportTicket {
   id: string;
@@ -14,12 +14,27 @@ export interface SupportTicket {
   user_name?: string;
   user_phone?: string;
   subject: string;
+  description?: string | null;
   category?: string;
   status: TicketStatus;
-  priority: "low" | "medium" | "high";
+  priority: "low" | "medium" | "high" | "urgent";
   admin_notes?: string | null;
   created_at: string;
   updated_at: string;
+  resolved_at?: string | null;
+  // Inbox fields (admin backend /inbox)
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  needs_info_at?: string | null;
+  resolved_by?: string | null;
+  resolved_by_name?: string | null;
+  last_sender_type?: string | null;
+  last_message?: string | null;
+  last_message_at?: string | null;
+  last_person_message_at?: string | null;
+  first_response_at?: string | null;
+  unread_count?: number;
 }
 
 export interface ChatMessage {
@@ -29,7 +44,16 @@ export interface ChatMessage {
   sender_type: string; // driver | user | customer | admin | bot | system
   message: string;
   created_at: string;
+  is_read?: boolean;
   pending?: boolean;
+  failed?: boolean;
+}
+
+export interface Agent {
+  id: string;
+  name: string;
+  role: string;
+  open_count: number;
 }
 
 export const sideOf = (t: Pick<SupportTicket, "user_id">): Side => (t.user_id ? "customers" : "drivers");
@@ -38,15 +62,50 @@ export const personOf = (t: SupportTicket) =>
     ? { name: t.user_name || "Unknown rider", phone: t.user_phone, id: t.user_id, code: undefined as string | undefined, role: "Rider" }
     : { name: t.driver_name || "Unknown driver", phone: t.driver_phone, id: t.driver_id, code: t.t2driver, role: "Driver" };
 
-export const isOpen = (t: Pick<SupportTicket, "status">) => t.status === "open";
+/** The admin API names the two ticket tables "driver" and "user". */
+export const apiSide = (t: Pick<SupportTicket, "user_id">) => (sideOf(t) === "customers" ? "user" : "driver");
+
+/** Open or being worked on — the chat is still live in the app. */
+export const isOpen = (t: Pick<SupportTicket, "status">) => t.status === "open" || t.status === "in_progress";
+
+const PERSON_SENDERS = new Set(["driver", "user", "customer"]);
+export const isPersonSender = (type?: string | null) => !!type && PERSON_SENDERS.has(type);
+
+/** "Asked for more info" stays on until they write back. */
+export const waitingForInfo = (t: SupportTicket) =>
+  isOpen(t) && !!t.needs_info_at && !(t.last_person_message_at && new Date(t.last_person_message_at) > new Date(t.needs_info_at));
+
+/** Their message is the latest one (or nobody from the team has answered yet). */
+export const needsReply = (t: SupportTicket) => isOpen(t) && (isPersonSender(t.last_sender_type) || !t.first_response_at);
+
+/** One short, honest line about where the conversation stands. */
+export const ticketStage = (t: SupportTicket): { label: string; cls: string } => {
+  if (!isOpen(t)) {
+    const m = STATUS_META[t.status];
+    return { label: m?.label ?? t.status, cls: t.status === "resolved" ? "text-emerald-700 bg-emerald-50 dark:text-emerald-300 dark:bg-emerald-500/10" : "text-gray-600 bg-gray-100 dark:text-gray-300 dark:bg-white/5" };
+  }
+  if (waitingForInfo(t)) return { label: "Asked for more info", cls: "text-sky-700 bg-sky-50 dark:text-sky-300 dark:bg-sky-500/10" };
+  if (needsReply(t)) return { label: t.first_response_at ? "Needs reply" : "No reply yet", cls: "text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-500/10" };
+  return { label: "Waiting on them", cls: "text-gray-600 bg-gray-100 dark:text-gray-300 dark:bg-white/5" };
+};
+
+export const minutesLabel = (mins: number) => {
+  if (mins < 1) return "under a minute";
+  if (mins < 60) return `${Math.round(mins)} min`;
+  const h = mins / 60;
+  if (h < 24) return `${h < 10 ? h.toFixed(1).replace(/\.0$/, "") : Math.round(h)} h`;
+  return `${Math.round(h / 24)} d`;
+};
 
 export const STATUS_META: Record<string, { label: string; tone: Tone }> = {
-  open: { label: "Open", tone: "amber" },
+  open: { label: "New", tone: "amber" },
+  in_progress: { label: "In progress", tone: "sky" },
   resolved: { label: "Resolved", tone: "green" },
   closed: { label: "Closed by user", tone: "gray" },
 };
 
 export const PRIORITY_META: Record<string, { label: string; tone: Tone }> = {
+  urgent: { label: "Urgent", tone: "red" },
   high: { label: "High", tone: "red" },
   medium: { label: "Medium", tone: "amber" },
   low: { label: "Low", tone: "gray" },
@@ -108,5 +167,8 @@ export const quickReplies = (side: Side, agent: string) => {
         { label: "Goodbye", text: "Thanks for reaching out to T2Drive Support. Have a great day!" },
       ];
 };
+
+export const MORE_INFO_MESSAGE =
+  "I want to make sure I fix this properly. Could you share a few more details — what happened, when it happened, and the trip ID or a screenshot if you have one?";
 
 export const CLOSING_MESSAGE = "This support chat has been closed. Thank you for contacting T2Drive Support — have a great day!";

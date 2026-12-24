@@ -57,6 +57,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Ban,
+  PhoneCall,
   BarChart3,
   CheckCheck,
   ChevronDown,
@@ -78,6 +79,7 @@ import { Badge, EmptyState, Field, MiniStat, SectionCard, type Tone } from "../u
 import { isDriverOnline, DRIVER_STATUS_TONE, formatStatusLabel } from "../../utils/driverStatus";
 import { getSignupSourceBadge } from "../../utils/driverSource";
 import RechargePaymentList from "../RechargePlans/RechargePaymentList";
+import CallHistory from "../Calls/CallHistory";
 import "./DriverDetails.css";
 
 export const getMediaUrl = (path: any) => {
@@ -134,6 +136,7 @@ interface DriverDetailsProps {
 
 const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) => {
   const canUpdateDriver = useHasPermission("drivers", "update");
+  const canSeeCalls = useHasPermission("support_tickets", "read");
   // const actionLabels: Record<string, string> = {
   //   trip_started: "Trip Started",
   //   trip_completed: "Trip Completed",
@@ -1206,12 +1209,16 @@ const DriverDetails: React.FC<DriverDetailsProps> = ({ driver, onClose, open }) 
 
   const pendingDocCount = docList.filter((d: any) => d.license_status !== "verified").length;
 
+  const driverUuid = driver.driverId || driver.driver_id || driver.id || "";
   const segments = [
     { key: "1", label: "Overview", icon: <UserRound size={15} />, content: basicInfo },
     { key: "3", label: "Documents", icon: <FileText size={15} />, content: documents, count: pendingDocCount },
     { key: "4", label: "Performance", icon: <BarChart3 size={15} />, content: performance },
     { key: "7", label: "Trips", icon: <Route size={15} />, content: activity },
     { key: "6", label: "Wallet", icon: <Wallet size={15} />, content: rechargePlanInfo },
+    ...(canSeeCalls && driverUuid
+      ? [{ key: "8", label: "Calls", icon: <PhoneCall size={15} />, content: <CallHistory party="driver" personId={driverUuid} phone={driver.phone_number} /> }]
+      : []),
   ];
 
   const getStatusMenuItems = (): MenuProps["items"] => {
