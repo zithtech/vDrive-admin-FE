@@ -87,6 +87,20 @@ class KycCallAudioController {
     return this.muted;
   }
 
+  /** True while a tone is looping (a real call is ringing). */
+  isRinging(): boolean {
+    return this.timer !== null;
+  }
+
+  /** One chime for the Settings "play sample" button; ignores mute, never interrupts a real ring. */
+  sample() {
+    if (this.timer !== null) return;
+    const wasMuted = this.muted;
+    this.muted = false;
+    this.playPulse("incoming");
+    this.muted = wasMuted;
+  }
+
   stop() {
     if (this.timer !== null) {
       window.clearInterval(this.timer);

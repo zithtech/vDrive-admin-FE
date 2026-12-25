@@ -262,7 +262,7 @@ const VerificationReview: React.FC<Props> = ({ item, canReview, now, onSubmitted
               </Tooltip>
             )}
             <Tooltip title="Driver profile">
-              <Button aria-label="Open driver profile" icon={<ExternalLink size={14} />} onClick={() => navigate("/drivers", { state: { openDriverDrawer: item.driver_id } })} />
+              <Button aria-label="Open driver profile" icon={<ExternalLink size={14} />} onClick={() => navigate(`/drivers/${encodeURIComponent(item.driver_id)}`)} />
             </Tooltip>
             <Tooltip title="Trip activity log">
               <Button aria-label="Open trip activity log" icon={<FileClock size={14} />} onClick={() => navigate(`/trip-transactions?trip=${encodeURIComponent(item.trip_id)}`)} />

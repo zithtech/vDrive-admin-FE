@@ -1,290 +1,445 @@
-import React, { useState } from "react";
-import { Card, Form, Input, Button, Avatar, Divider, message, Modal } from "antd";
-import { UserOutlined, MailOutlined, LockOutlined, SafetyCertificateOutlined, PhoneOutlined, EditOutlined } from "@ant-design/icons";
-import { useAppSelector, useAppDispatch } from "../store/hooks";
-import { fetchCurrentUser } from "../store/slices/authSlice";
-import axiosIns from "../api/axios";
+import { useEffect, useMemo, useState } from "react";
+import { Button, Input, Tooltip } from "antd";
+import dayjs from "dayjs";
+import { Copy, KeyRound, Mail, Pencil, Phone, ShieldCheck, UserRound } from "lucide-react";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { fetchCurrentUser, type CurrentUser } from "../store/slices/authSlice";
+import { messageApi } from "../utilities/antdStaticHolder";
+import { authApi } from "../api/authApi";
+import { initialsOf } from "../utils/initials";
+import { moduleLabel } from "../components/Admins/permissionCatalog";
+import { Badge, Field, PageHeader, SectionCard } from "../components/ui";
+import PasswordChecklist from "../login/PasswordChecklist";
+import { apiError, apiErrorCode, maskEmail, passwordOk } from "../login/passwordRules";
 
-const Profile: React.FC = () => {
-  const { currentUser, role } = useAppSelector((state) => state.auth);
-  const dispatch = useAppDispatch();
-  const [loading, setLoading] = useState(false);
-  const [isModalVisible, setIsModalVisible] = useState(false);
-  const [profileLoading, setProfileLoading] = useState(false);
-  const [form] = Form.useForm();
-  const [profileForm] = Form.useForm();
+type Me = CurrentUser & { role_name?: string | null; created_at?: string | null };
 
-  const handlePasswordChange = async (values: any) => {
-    setLoading(true);
+const PHONE_RE = /^\+?[\d\s-]{10,16}$/;
+const phoneOf = (u: Me | null) => u?.contact || u?.mobile_number || u?.phone_number || u?.mobile || "";
+const roleLabel = (u: Me | null) =>
+  u?.role === "super_admin" ? "Super admin" : u?.role_name ? u.role_name.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Admin";
+
+const Label = ({ htmlFor, children }: { htmlFor?: string; children: React.ReactNode }) => (
+  <label htmlFor={htmlFor} className="mb-1.5 block text-[12px] font-medium text-gray-700 dark:text-gray-300">
+    {children}
+  </label>
+);
+const Err = ({ children }: { children?: string }) => (children ? <p role="alert" className="m-0 mt-1 text-[12px] text-rose-600 dark:text-rose-400">{children}</p> : null);
+
+/* ───────────────────────── Personal details ───────────────────────── */
+
+const DetailsCard = ({ me, onSaved }: { me: Me; onSaved: () => void }) => {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const start = () => {
+    setName(me.name || "");
+    setPhone(phoneOf(me));
+    setError("");
+    setEditing(true);
+  };
+
+  const nameErr = name.trim().length < 2 ? "Name must be at least 2 characters" : "";
+  const phoneErr = phone.trim() && !PHONE_RE.test(phone.trim()) ? "Enter 10 digits, optionally with +91" : "";
+  const changed = name.trim() !== (me.name || "") || phone.trim() !== phoneOf(me);
+
+  const save = async () => {
+    if (nameErr || phoneErr || !changed) return;
+    setSaving(true);
+    setError("");
     try {
-      const response = await axiosIns.post("/api/auth/change-password", {
-        oldPassword: values.oldPassword,
-        newPassword: values.newPassword,
-      });
-      if (response.data?.success) {
-        message.success("Password updated successfully!");
-        form.resetFields();
-      } else {
-        message.error(response.data?.message || "Failed to update password");
+      await authApi.updateProfile({ name: name.trim(), contact: phone.trim() || null });
+      messageApi.success("Profile updated");
+      setEditing(false);
+      onSaved();
+    } catch (err) {
+      setError(apiError(err, "Couldn't save your details. Try again."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Personal details"
+      description="How you appear to the team"
+      action={
+        !editing && (
+          <Button size="small" icon={<Pencil size={13} />} onClick={start}>
+            Edit
+          </Button>
+        )
       }
-    } catch (error: any) {
-      message.error(error.response?.data?.message || "Error updating password");
+    >
+      {editing ? (
+        <form
+          className="space-y-4"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="pf-name">Full name</Label>
+              <Input id="pf-name" autoFocus maxLength={100} value={name} onChange={(e) => setName(e.target.value)} status={nameErr ? "error" : undefined} />
+              <Err>{nameErr}</Err>
+            </div>
+            <div>
+              <Label htmlFor="pf-phone">Phone</Label>
+              <Input
+                id="pf-phone"
+                maxLength={16}
+                placeholder="+91 98765 43210"
+                prefix={<Phone size={14} className="text-gray-400" />}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                status={phoneErr ? "error" : undefined}
+              />
+              <Err>{phoneErr}</Err>
+              <p className="m-0 mt-1 text-[11px] text-gray-400">Also used by the call desk to ring you for Exotel calls.</p>
+            </div>
+          </div>
+          <div>
+            <Label>Email</Label>
+            <Input value={me.email} disabled prefix={<Mail size={14} className="text-gray-400" />} />
+            <p className="m-0 mt-1 text-[11px] text-gray-400">You sign in with this. A super admin can change it from Admins.</p>
+          </div>
+          <Err>{error}</Err>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setEditing(false)}>Cancel</Button>
+            <Button type="primary" htmlType="submit" loading={saving} disabled={!!nameErr || !!phoneErr || !changed}>
+              Save changes
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <dl className="m-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Full name" value={me.name} />
+          <Field label="Phone" value={phoneOf(me)} />
+          <Field label="Email" value={me.email} />
+          <Field label="Role" value={roleLabel(me)} />
+        </dl>
+      )}
+    </SectionCard>
+  );
+};
+
+/* ───────────────────────── Password ───────────────────────── */
+
+type PwMode = "change" | "send" | "code" | "set";
+
+const PasswordCard = ({ me }: { me: Me }) => {
+  const [mode, setMode] = useState<PwMode>("change");
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+
+  const resetForm = (m: PwMode) => {
+    setMode(m);
+    setCurrent("");
+    setNext("");
+    setConfirm("");
+    setCode("");
+    setError("");
+  };
+
+  const ready = passwordOk(next) && next === confirm;
+
+  const change = async () => {
+    if (!current || !ready) return;
+    setLoading(true);
+    setError("");
+    try {
+      await authApi.changePassword(current, next);
+      messageApi.success("Password changed");
+      resetForm("change");
+    } catch (err) {
+      setError(apiError(err, "Couldn't change the password. Try again."));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleUpdateProfile = async (values: any) => {
-    setProfileLoading(true);
+  const sendCode = async () => {
+    setLoading(true);
+    setError("");
     try {
-      const response = await axiosIns.post("/api/auth/update-profile", {
-        contact: values.contact,
-      });
-      if (response.data?.success) {
-        message.success("Profile updated successfully!");
-        setIsModalVisible(false);
-        dispatch(fetchCurrentUser());
-      } else {
-        message.error(response.data?.message || "Failed to update profile");
-      }
-    } catch (error: any) {
-      message.error(error.response?.data?.message || "Error updating profile");
+      await authApi.forgotPassword(me.email);
+      setResendIn(60);
+      setCode("");
+      setMode("code");
+    } catch (err) {
+      setError(apiError(err, "Couldn't send the code. Try again."));
     } finally {
-      setProfileLoading(false);
+      setLoading(false);
     }
   };
 
-  const showEditModal = () => {
-    profileForm.setFieldsValue({
-      contact: currentUser?.contact || currentUser?.mobile_number || currentUser?.phone_number || currentUser?.mobile || "",
-    });
-    setIsModalVisible(true);
+  const checkCode = async (value: string) => {
+    setLoading(true);
+    setError("");
+    try {
+      await authApi.verifyResetCode(me.email, value);
+      setMode("set");
+    } catch (err) {
+      setError(apiError(err, "That code is not right"));
+      setCode("");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  return (
-    <div className="p-4 md:p-8 max-w-6xl mx-auto space-y-8 animate-fade-in">
-      <div className="flex items-center justify-between mb-2">
-        <div>
-          <h1 className="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-purple-600 dark:from-indigo-400 dark:to-purple-400">
-            User Profile
-          </h1>
-          <p className="text-slate-500 dark:text-slate-400 mt-1">Manage your account settings and preferences</p>
-        </div>
-      </div>
-      
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        {/* Left Column - Profile Card */}
-        <div className="lg:col-span-4">
-          <Card 
-            className="overflow-hidden shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.1)] border border-slate-200/60 dark:border-slate-700/60 bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl rounded-2xl transition-all duration-300 hover:shadow-[0_8px_30px_rgb(0,0,0,0.08)] dark:hover:shadow-[0_8px_30px_rgb(0,0,0,0.2)]"
-            styles={{ body: { padding: 0 } }}
-          >
-            {/* Gradient Banner */}
-            <div className="h-32 bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 relative">
-              <div className="absolute inset-0 bg-black/10"></div>
-            </div>
-            
-            <div className="px-6 pb-6 relative">
-              {/* Avatar floating over banner */}
-              <div className="flex justify-center -mt-16 mb-4">
-                <div className="p-1.5 bg-white dark:bg-slate-800 rounded-full shadow-lg">
-                  <Avatar 
-                    size={110} 
-                    icon={<UserOutlined />} 
-                    className="bg-gradient-to-br from-indigo-600 to-purple-600 flex items-center justify-center text-4xl shadow-inner border-2 border-white dark:border-slate-800" 
-                  />
-                </div>
-              </div>
-              
-              <div className="text-center mb-6">
-                <h2 className="text-2xl font-bold text-slate-800 dark:text-white tracking-tight">
-                  {currentUser?.name || "Member User"}
-                </h2>
-                <div className="inline-flex items-center justify-center px-3 py-1 mt-2 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-xs font-bold uppercase tracking-wider border border-indigo-100 dark:border-indigo-800/50">
-                  {role === "super_admin" ? "Super Admin" : "Admin"}
-                </div>
-              </div>
-              
-              <Divider className="my-4 border-slate-200 dark:border-slate-700/60" />
-              
-              <div className="space-y-5 pt-2">
-                <div className="flex items-center gap-4 group">
-                  <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center text-indigo-500 transition-colors group-hover:bg-indigo-50 dark:group-hover:bg-indigo-900/50 group-hover:text-indigo-600">
-                    <MailOutlined className="text-lg" />
-                  </div>
-                  <div className="flex-1 overflow-hidden">
-                    <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">Email Address</p>
-                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate" title={currentUser?.email}>{currentUser?.email || "N/A"}</p>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-4 group">
-                  <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center text-purple-500 transition-colors group-hover:bg-purple-50 dark:group-hover:bg-purple-900/50 group-hover:text-purple-600">
-                    <SafetyCertificateOutlined className="text-lg" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">Role Access</p>
-                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200 uppercase">{role?.replace('_', ' ')}</p>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-4 group justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center text-emerald-500 transition-colors group-hover:bg-emerald-50 dark:group-hover:bg-emerald-900/50 group-hover:text-emerald-600">
-                      <PhoneOutlined className="text-lg" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-0.5">Mobile Number</p>
-                      <p className="text-sm font-medium text-slate-800 dark:text-slate-200">{currentUser?.contact || currentUser?.mobile_number || currentUser?.phone_number || currentUser?.mobile || "N/A"}</p>
-                    </div>
-                  </div>
-                  <Button 
-                    type="text" 
-                    icon={<EditOutlined />} 
-                    onClick={showEditModal}
-                    className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                  />
-                </div>
-              </div>
-            </div>
-          </Card>
-        </div>
+  const setWithCode = async () => {
+    if (!ready) return;
+    setLoading(true);
+    setError("");
+    try {
+      await authApi.resetPassword(me.email, code, next);
+      messageApi.success("Password changed");
+      resetForm("change");
+    } catch (err) {
+      const c = apiErrorCode(err);
+      if (c === "RESET_LOCKED" || c === "RESET_EXPIRED") {
+        setMode("code");
+        setCode("");
+      }
+      setError(apiError(err, "Couldn't change the password. Try again."));
+    } finally {
+      setLoading(false);
+    }
+  };
 
-        {/* Right Column - Password Form */}
-        <div className="lg:col-span-8">
-          <Card 
-            className="h-full shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-[0_8px_30px_rgb(0,0,0,0.1)] border border-slate-200/60 dark:border-slate-700/60 bg-white/80 dark:bg-slate-800/80 backdrop-blur-xl rounded-2xl"
-          >
-            <div className="flex items-center gap-3 mb-8 pb-4 border-b border-slate-100 dark:border-slate-700/50">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-100 to-purple-100 dark:from-indigo-900/40 dark:to-purple-900/40 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
-                <LockOutlined className="text-xl" />
-              </div>
-              <h2 className="text-xl font-bold text-slate-800 dark:text-white m-0">Change Password</h2>
-            </div>
-            
-            <Form
-              form={form}
-              layout="vertical"
-              onFinish={handlePasswordChange}
-              className="max-w-md"
-              requiredMark={false}
-            >
-              <Form.Item
-                name="oldPassword"
-                label={<span className="text-slate-700 dark:text-slate-300 font-semibold">Current Password</span>}
-                rules={[{ required: true, message: "Please enter your current password" }]}
-              >
-                <Input.Password 
-                  prefix={<LockOutlined className="text-slate-400 mr-1" />} 
-                  className="h-12 rounded-xl border-slate-200 hover:border-indigo-400 focus:border-indigo-500 focus:shadow-[0_0_0_2px_rgba(99,102,241,0.2)] transition-all bg-slate-50 dark:bg-slate-900/50 dark:border-slate-700" 
-                  placeholder="Enter current password" 
-                />
-              </Form.Item>
-              
-              <Form.Item
-                name="newPassword"
-                label={<span className="text-slate-700 dark:text-slate-300 font-semibold mt-2 block">New Password</span>}
-                rules={[
-                  { required: true, message: "Please enter your new password" },
-                  { min: 6, message: "Password must be at least 6 characters" }
-                ]}
-              >
-                <Input.Password 
-                  prefix={<LockOutlined className="text-slate-400 mr-1" />} 
-                  className="h-12 rounded-xl border-slate-200 hover:border-indigo-400 focus:border-indigo-500 focus:shadow-[0_0_0_2px_rgba(99,102,241,0.2)] transition-all bg-slate-50 dark:bg-slate-900/50 dark:border-slate-700" 
-                  placeholder="Enter new password" 
-                />
-              </Form.Item>
-              
-              <Form.Item
-                name="confirmPassword"
-                label={<span className="text-slate-700 dark:text-slate-300 font-semibold mt-2 block">Confirm New Password</span>}
-                dependencies={['newPassword']}
-                rules={[
-                  { required: true, message: "Please confirm your new password" },
-                  ({ getFieldValue }) => ({
-                    validator(_, value) {
-                      if (!value || getFieldValue('newPassword') === value) {
-                        return Promise.resolve();
-                      }
-                      return Promise.reject(new Error('The two passwords do not match!'));
-                    },
-                  }),
-                ]}
-              >
-                <Input.Password 
-                  prefix={<LockOutlined className="text-slate-400 mr-1" />} 
-                  className="h-12 rounded-xl border-slate-200 hover:border-indigo-400 focus:border-indigo-500 focus:shadow-[0_0_0_2px_rgba(99,102,241,0.2)] transition-all bg-slate-50 dark:bg-slate-900/50 dark:border-slate-700" 
-                  placeholder="Confirm new password" 
-                />
-              </Form.Item>
-              
-              <Form.Item className="mt-8 mb-0">
-                <Button 
-                  type="primary" 
-                  htmlType="submit" 
-                  loading={loading} 
-                  className="h-12 px-8 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 border-none font-bold shadow-md hover:shadow-lg transition-all duration-300 w-full sm:w-auto"
-                >
-                  Update Securely
-                </Button>
-              </Form.Item>
-            </Form>
-          </Card>
+  const newPasswordFields = (
+    <>
+      {/* Lets password managers file the new password under this account. */}
+      <input type="email" name="username" autoComplete="username" value={me.email} readOnly hidden />
+      <div>
+        <Label htmlFor="pw-new">New password</Label>
+        <Input.Password id="pw-new" autoComplete="new-password" maxLength={18} value={next} onChange={(e) => (setNext(e.target.value), setError(""))} />
+        <div className="mt-2">
+          <PasswordChecklist password={next} />
         </div>
       </div>
-      
-      <Modal
-        title={
-          <div className="flex items-center gap-2">
-            <EditOutlined className="text-indigo-500" />
-            <span>Edit Mobile Number</span>
-          </div>
-        }
-        open={isModalVisible}
-        onCancel={() => setIsModalVisible(false)}
-        footer={null}
-        destroyOnClose
-        className="rounded-xl overflow-hidden"
-      >
-        <Form
-          form={profileForm}
-          layout="vertical"
-          onFinish={handleUpdateProfile}
-          className="mt-6"
+      <div>
+        <Label htmlFor="pw-confirm">Type it again</Label>
+        <Input.Password
+          id="pw-confirm"
+          autoComplete="new-password"
+          maxLength={18}
+          value={confirm}
+          status={confirm && confirm !== next ? "error" : undefined}
+          onChange={(e) => (setConfirm(e.target.value), setError(""))}
+        />
+        {confirm && confirm !== next && <Err>Doesn't match yet</Err>}
+      </div>
+    </>
+  );
+
+  return (
+    <SectionCard
+      title="Password"
+      description={mode === "change" ? "Use a password you don't use anywhere else" : "Reset with a code sent to your email"}
+      action={
+        mode !== "change" && (
+          <Button size="small" type="link" className="!px-0" onClick={() => resetForm("change")}>
+            I remember it
+          </Button>
+        )
+      }
+    >
+      {mode === "change" && (
+        <form
+          className="max-w-md space-y-4"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            change();
+          }}
         >
-          <Form.Item
-            name="contact"
-            label={<span className="text-slate-700 dark:text-slate-300 font-semibold">Mobile Number</span>}
-            rules={[
-              { required: true, message: "Please enter your mobile number" },
-            ]}
-          >
-            <Input 
-              prefix={<PhoneOutlined className="text-slate-400 mr-1" />} 
-              className="h-12 rounded-xl border-slate-200 hover:border-indigo-400 focus:border-indigo-500 focus:shadow-[0_0_0_2px_rgba(99,102,241,0.2)] transition-all bg-slate-50 dark:bg-slate-900/50 dark:border-slate-700" 
-              placeholder="Enter mobile number" 
-            />
-          </Form.Item>
-          
-          <div className="flex justify-end gap-3 mt-8">
-            <Button 
-              onClick={() => setIsModalVisible(false)}
-              className="h-10 px-6 rounded-lg font-medium"
-            >
-              Cancel
-            </Button>
-            <Button 
-              type="primary" 
-              htmlType="submit" 
-              loading={profileLoading}
-              className="h-10 px-6 rounded-lg bg-indigo-600 hover:bg-indigo-700 border-none font-medium shadow-md"
-            >
-              Save Changes
-            </Button>
+          <div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="pw-current">Current password</Label>
+              <button type="button" onClick={() => resetForm("send")} className="mb-1.5 border-0 bg-transparent p-0 text-[12px] font-medium text-brand-600 hover:underline dark:text-brand-300">
+                Forgot it?
+              </button>
+            </div>
+            <Input.Password id="pw-current" autoComplete="current-password" value={current} onChange={(e) => (setCurrent(e.target.value), setError(""))} />
           </div>
-        </Form>
-      </Modal>
+          {newPasswordFields}
+          <Err>{error}</Err>
+          <Button type="primary" htmlType="submit" loading={loading} disabled={!current || !ready}>
+            Change password
+          </Button>
+        </form>
+      )}
+
+      {mode === "send" && (
+        <div className="max-w-md space-y-4">
+          <p className="m-0 text-[13px] text-gray-600 dark:text-gray-300">
+            We'll email a 6-digit code to <span className="font-medium text-gray-900 dark:text-white">{maskEmail(me.email)}</span>. Enter it here to set a new password — you stay signed in.
+          </p>
+          <Err>{error}</Err>
+          <Button type="primary" icon={<Mail size={14} />} loading={loading} onClick={sendCode}>
+            Email me a code
+          </Button>
+        </div>
+      )}
+
+      {mode === "code" && (
+        <div className="max-w-md space-y-3">
+          <p className="m-0 text-[13px] text-gray-600 dark:text-gray-300">
+            Enter the code we sent to <span className="font-medium text-gray-900 dark:text-white">{maskEmail(me.email)}</span>. It expires in 15 minutes.
+          </p>
+          <Input.OTP
+            length={6}
+            autoFocus
+            value={code}
+            disabled={loading}
+            formatter={(v) => v.replace(/\D/g, "")}
+            onChange={(v) => {
+              setCode(v);
+              setError("");
+              if (/^\d{6}$/.test(v)) checkCode(v);
+            }}
+          />
+          <Err>{error}</Err>
+          <div className="flex items-center gap-3 text-[12px]">
+            <Button size="small" type="link" className="!px-0" disabled={resendIn > 0 || loading} onClick={sendCode}>
+              {resendIn > 0 ? `Resend in ${resendIn}s` : "Send a new code"}
+            </Button>
+            <span className="text-gray-400">Check spam if it hasn't arrived.</span>
+          </div>
+        </div>
+      )}
+
+      {mode === "set" && (
+        <form
+          className="max-w-md space-y-4"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            setWithCode();
+          }}
+        >
+          <p className="m-0 inline-flex items-center gap-1.5 text-[13px] text-emerald-700 dark:text-emerald-300">
+            <ShieldCheck size={14} /> Code accepted. Choose your new password.
+          </p>
+          {newPasswordFields}
+          <Err>{error}</Err>
+          <Button type="primary" htmlType="submit" loading={loading} disabled={!ready}>
+            Save new password
+          </Button>
+        </form>
+      )}
+    </SectionCard>
+  );
+};
+
+/* ───────────────────────── Page ───────────────────────── */
+
+const Profile = () => {
+  const dispatch = useAppDispatch();
+  const me = useAppSelector((s) => s.auth.currentUser) as Me | null;
+
+  const access = useMemo(
+    () =>
+      Object.entries(me?.permissions || {})
+        .filter(([, p]) => p && Object.values(p).some(Boolean))
+        .map(([m, p]) => ({ module: m, canEdit: !!(p.create || p.update || p.delete) }))
+        .sort((a, b) => moduleLabel(a.module).localeCompare(moduleLabel(b.module))),
+    [me?.permissions]
+  );
+
+  if (!me) return null;
+  const superAdmin = me.role === "super_admin";
+
+  return (
+    <div className="vd-page vd-page--scroll custom-scrollbar">
+      <PageHeader title="My profile" description="Your details, password and what you can access" icon={<UserRound size={20} />} />
+
+      <div className="grid grid-cols-1 gap-4 px-4 pb-6 md:px-6 lg:grid-cols-12">
+        {/* Identity */}
+        <aside className="space-y-4 lg:col-span-4">
+          <section className="vd-card p-5">
+            <div className="flex items-center gap-4">
+              <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-[22px] font-bold text-white dark:bg-brand-500" aria-hidden>
+                {initialsOf(me.name)}
+              </span>
+              <div className="min-w-0">
+                <h2 className="m-0 truncate text-[17px] font-semibold text-gray-900 dark:text-white">{me.name || "—"}</h2>
+                <div className="mt-1">
+                  <Badge tone={superAdmin ? "brand" : "gray"}>{roleLabel(me)}</Badge>
+                </div>
+              </div>
+            </div>
+
+            <ul className="m-0 mt-5 list-none space-y-3 p-0 text-[13px]">
+              <li className="flex items-center gap-2.5 text-gray-700 dark:text-gray-300">
+                <Mail size={15} className="shrink-0 text-gray-400" />
+                <span className="min-w-0 flex-1 truncate" title={me.email}>
+                  {me.email}
+                </span>
+                <Tooltip title="Copy email">
+                  <Button
+                    size="small"
+                    type="text"
+                    aria-label="Copy email"
+                    icon={<Copy size={13} />}
+                    onClick={() => navigator.clipboard?.writeText(me.email).then(() => messageApi.success("Email copied"))}
+                  />
+                </Tooltip>
+              </li>
+              <li className="flex items-center gap-2.5 text-gray-700 dark:text-gray-300">
+                <Phone size={15} className="shrink-0 text-gray-400" />
+                <span className={phoneOf(me) ? "" : "text-gray-400"}>{phoneOf(me) || "No phone added"}</span>
+              </li>
+              {me.created_at && (
+                <li className="flex items-center gap-2.5 text-gray-700 dark:text-gray-300">
+                  <KeyRound size={15} className="shrink-0 text-gray-400" />
+                  <span>Admin since {dayjs(me.created_at).format("D MMM YYYY")}</span>
+                </li>
+              )}
+            </ul>
+          </section>
+
+          <SectionCard title="What you can access" description={superAdmin ? undefined : `${access.length} ${access.length === 1 ? "area" : "areas"} from your role`}>
+            {superAdmin ? (
+              <p className="m-0 text-[13px] text-gray-600 dark:text-gray-300">Everything — super admins aren't limited by roles.</p>
+            ) : access.length ? (
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {access.map((a) => (
+                  <li key={a.module} className="flex items-center justify-between gap-2 text-[13px]">
+                    <span className="text-gray-800 dark:text-gray-200">{moduleLabel(a.module)}</span>
+                    <span className="text-[12px] text-gray-500 dark:text-gray-400">{a.canEdit ? "View & edit" : "View only"}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-[13px] text-gray-500">Your role doesn't give access to any area yet. Ask a super admin.</p>
+            )}
+          </SectionCard>
+        </aside>
+
+        <div className="space-y-4 lg:col-span-8">
+          <DetailsCard me={me} onSaved={() => dispatch(fetchCurrentUser())} />
+          <PasswordCard me={me} />
+        </div>
+      </div>
     </div>
   );
 };

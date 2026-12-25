@@ -99,6 +99,13 @@ html.dark .vd-toolbar .ant-picker {
 .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
   background: #f8f9fc !important;
 }
+.vd-table .ant-table-tbody > tr.ant-table-row:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: -2px;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row:focus-visible > td {
+  background: #f5f6ff !important;
+}
 .vd-table .ant-table-cell-fix-left::after,
 .vd-table .ant-table-cell-fix-right::after {
   box-shadow: none !important;
@@ -115,6 +122,12 @@ html.dark .vd-table .ant-table-tbody > tr > td {
 }
 html.dark .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
   background: #162033 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:focus-visible {
+  outline-color: #818cf8;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:focus-visible > td {
+  background: #1a2240 !important;
 }
 .vd-table .ant-table-placeholder > td {
   border-bottom: none !important;

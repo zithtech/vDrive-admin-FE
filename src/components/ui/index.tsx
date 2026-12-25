@@ -66,7 +66,7 @@ export const StatCard = ({ label, value, icon, tone = "brand", hint, loading }: 
       </div>
     )}
     <div className="min-w-0 flex-1">
-      <p className="m-0 text-[12px] font-medium text-gray-500 dark:text-gray-400 truncate">{label}</p>
+      <p className="m-0 text-[12px] font-medium text-gray-500 dark:text-gray-400 truncate" title={label}>{label}</p>
       {loading ? (
         <div className="mt-1.5 h-6 w-14 rounded bg-gray-100 dark:bg-gray-800 animate-pulse" />
       ) : (
@@ -74,7 +74,11 @@ export const StatCard = ({ label, value, icon, tone = "brand", hint, loading }: 
           {value}
         </p>
       )}
-      {hint && <p className="m-0 mt-0.5 text-[11px] text-gray-400 dark:text-gray-500 truncate">{hint}</p>}
+      {hint && (
+        <p className="m-0 mt-0.5 text-[11px] text-gray-400 dark:text-gray-500 truncate" title={typeof hint === "string" ? hint : undefined}>
+          {hint}
+        </p>
+      )}
     </div>
   </div>
 );
@@ -112,6 +116,8 @@ interface TabItem<K extends string> {
   key: K;
   label: string;
   count?: number;
+  /** Show a non-zero count in amber (something needs a look). */
+  alert?: boolean;
 }
 
 interface SegmentedTabsProps<K extends string> {
@@ -122,7 +128,10 @@ interface SegmentedTabsProps<K extends string> {
 
 export function SegmentedTabs<K extends string>({ items, value, onChange }: SegmentedTabsProps<K>) {
   return (
-    <div role="tablist" className="inline-flex items-center gap-0.5 rounded-lg bg-gray-100 dark:bg-gray-800/70 p-0.5">
+    <div
+      role="tablist"
+      className="inline-flex max-w-full overflow-x-auto [scrollbar-width:none] items-center gap-0.5 rounded-lg bg-gray-100 dark:bg-gray-800/70 p-0.5"
+    >
       {items.map((item) => {
         const active = item.key === value;
         return (
@@ -132,7 +141,7 @@ export function SegmentedTabs<K extends string>({ items, value, onChange }: Segm
             aria-selected={active}
             type="button"
             onClick={() => onChange(item.key)}
-            className={`h-8 px-3 rounded-md text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer border-0 ${
+            className={`h-8 px-3 shrink-0 whitespace-nowrap rounded-md text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer border-0 ${
               active
                 ? "bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-50 shadow-sm"
                 : "bg-transparent text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
@@ -142,7 +151,9 @@ export function SegmentedTabs<K extends string>({ items, value, onChange }: Segm
             {item.count !== undefined && (
               <span
                 className={`text-[11px] tabular-nums px-1.5 rounded-full ${
-                  active
+                  item.alert && item.count
+                    ? "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
+                    : active
                     ? "bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300"
                     : "bg-gray-200/70 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
                 }`}

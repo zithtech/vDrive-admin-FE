@@ -799,9 +799,9 @@ const SupportTickets: React.FC = () => {
                       busy={busy}
                       onManage={(patch, key) => manage(selected, patch, key)}
                       onOpenProfile={() =>
-                        navigate(sideOf(selected) === "drivers" ? "/drivers" : "/customers", {
-                          state: sideOf(selected) === "drivers" ? { openDriverDrawer: person.id } : { openCustomerDrawer: person.id },
-                        })
+                        sideOf(selected) === "drivers"
+                          ? navigate(person.id ? `/drivers/${encodeURIComponent(person.id)}` : "/drivers")
+                          : navigate("/customers", { state: { openCustomerDrawer: person.id } })
                       }
                     />
                   )}

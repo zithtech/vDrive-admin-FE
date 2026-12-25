@@ -335,7 +335,7 @@ const TripDetailsDrawer: React.FC<Props> = ({ open, trip, canUpdate, onClose, on
                     brand
                     name={trip.driver_name as string}
                     phone={trip.driver_phone}
-                    onOpen={trip.driver_id ? () => navigate("/drivers", { state: { openDriverDrawer: trip.driver_id } }) : undefined}
+                    onOpen={trip.driver_id ? () => navigate(`/drivers/${encodeURIComponent(String(trip.driver_id))}`) : undefined}
                     extra={
                       (trip.car_number || trip.car_type) && (
                         <p className="m-0 mt-0.5 inline-flex items-center gap-1 text-[12px] text-gray-500 dark:text-gray-400">

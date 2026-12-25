@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { Segmented } from "antd";
-import { CalendarClock, Car, IndianRupee, Users } from "lucide-react";
+import { CalendarClock, Car, Users } from "lucide-react";
 
 import StatCard from "../components/DashBoard/StatCard";
 import RidesOverviewChart from "../components/DashBoard/RidesOverviewChart";
@@ -9,14 +9,17 @@ import DashboardLiveMap from "../components/DashBoard/DashboardLiveMap";
 import RecentBookingsTable from "../components/DashBoard/RecentBookingsTable";
 import TopDriversList from "../components/DashBoard/TopDriversList";
 import BottomActionRow from "../components/DashBoard/BottomActionRow";
+import RevenueSnapshot from "../components/DashBoard/RevenueSnapshot";
+import { useModuleAccess } from "../hooks/usePermission";
 
 import axiosIns from "../api/axios";
 import { useSocket } from "../hooks/useSocket";
 
 const Dashboard = () => {
   const { socket } = useSocket();
+  const canSeeRevenue = useModuleAccess("revenue");
 
-  const [timeRange, setTimeRange] = useState<"today" | "overall">("today");
+  const [timeRange, setTimeRange] = useState<"today" | "overall">("overall");
 
   const [stats, setStats] = useState<any>({
     activeDrivers: 0,
@@ -76,7 +79,6 @@ const Dashboard = () => {
   const isToday = timeRange === "today";
   const trendProps = (trend?: number) => (isToday && typeof trend === "number" ? { trend, trendText: "vs yesterday" } : {});
   const ongoingRides = (stats.rideStatus || []).find((r: any) => r.name === "Ongoing")?.value;
-  const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
   const num = (n: number) => Number(n || 0).toLocaleString("en-IN");
 
   return (
@@ -98,7 +100,7 @@ const Dashboard = () => {
           ]}
         />
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard
           title={isToday ? "Rides today" : "Total rides"}
           value={num(isToday ? stats.todayTrips : stats.totalTrips)}
@@ -118,15 +120,6 @@ const Dashboard = () => {
           {...trendProps(stats.totalDriversTrend)}
         />
         <StatCard
-          title={isToday ? "Revenue today" : "Total earnings"}
-          value={money(isToday ? stats.todayRevenue : stats.totalEarnings)}
-          icon={<IndianRupee size={16} />}
-          tone="sky"
-          loading={stats.loading}
-          hint={isToday ? undefined : "Since launch"}
-          {...trendProps(stats.totalEarningsTrend)}
-        />
-        <StatCard
           title={isToday ? "Bookings today" : "Scheduled bookings"}
           value={num(isToday ? stats.todayScheduledRides : stats.totalScheduledRides)}
           icon={<CalendarClock size={16} />}
@@ -138,6 +131,17 @@ const Dashboard = () => {
       </div>
       </section>
 
+      {canSeeRevenue && <RevenueSnapshot />}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 flex flex-col min-h-[340px]">
+          <RecentBookingsTable bookings={stats.recentBookings} loading={stats.loading} />
+        </div>
+        <div className="lg:col-span-5 flex flex-col min-h-[340px]">
+          <DashboardLiveMap ongoingRides={stats.loading ? undefined : ongoingRides ?? 0} />
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         <div className="lg:col-span-5 flex flex-col min-h-[300px]">
           <RidesOverviewChart />
@@ -147,15 +151,6 @@ const Dashboard = () => {
         </div>
         <div className="lg:col-span-3 flex flex-col min-h-[300px] max-h-[360px] lg:max-h-none">
           <TopDriversList drivers={stats.topDrivers} />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        <div className="lg:col-span-7 flex flex-col min-h-[340px]">
-          <RecentBookingsTable bookings={stats.recentBookings} loading={stats.loading} />
-        </div>
-        <div className="lg:col-span-5 flex flex-col min-h-[340px]">
-          <DashboardLiveMap ongoingRides={stats.loading ? undefined : ongoingRides ?? 0} />
         </div>
       </div>
 

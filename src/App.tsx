@@ -2,7 +2,7 @@ import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo, useRe
 import { logger } from "./utils/logger";
 import axiosIns from "./api/axios";
 import { supportApi } from "./api/supportApi";
-import { Moon, Sun, UserPlus, ShieldCheck, Headphones, ChevronDown, ChevronsLeft, LayoutDashboard, Users, Route, Tags, LifeBuoy, Menu as MenuIcon, X } from "lucide-react";
+import { Moon, Sun, UserPlus, ShieldCheck, Headphones, ChevronDown, ChevronsLeft, LayoutDashboard, Users, Route, Tags, ChartColumn, LifeBuoy, Menu as MenuIcon, X } from "lucide-react";
 import { HeaderIconButton } from "./components/ui";
 
 import {
@@ -32,6 +32,7 @@ import { fetchDrivers } from "./store/slices/driverSlice";
 import FullScreenLoader from "./components/FullScreenLoader";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { AntdStaticHolder, notificationApi } from "./utilities/antdStaticHolder";
+import { getPreferences } from "./utils/preferences";
 import { useSocket } from "./hooks/useSocket";
 import { notification } from "antd";
 import { useAdminTripAlert } from "./hooks/useAdminTripAlert";
@@ -109,6 +110,7 @@ const TOP_GROUP_ICONS: Record<string, React.ReactNode> = {
   users_drivers: <Users size={16} strokeWidth={1.9} />,
   trips: <Route size={16} strokeWidth={1.9} />,
   plans: <Tags size={16} strokeWidth={1.9} />,
+  revenue: <ChartColumn size={16} strokeWidth={1.9} />,
   support: <LifeBuoy size={16} strokeWidth={1.9} />,
 };
 
@@ -227,6 +229,7 @@ const RootLayout: React.FC = () => {
       else if (data.eventType === "SUBSCRIPTION_ACTIVATED") title = "New Subscription";
       else if (data.eventType === "SUBSCRIPTION_RENEWED") title = "Subscription Renewed";
 
+      if (!getPreferences().alertDriverActivity) return; // turned off in Settings
       notificationApi?.info({
         message: title,
         description: data.message,
@@ -244,7 +247,7 @@ const RootLayout: React.FC = () => {
       countTimer = setTimeout(() => refreshTicketCountRef.current(), 800);
     };
     const onSupportMessage = (data: { message?: string; ticketId?: string; ticket_id?: string }) => {
-      if (pathnameRef.current.startsWith("/support-tickets")) return;
+      if (pathnameRef.current.startsWith("/support-tickets") || !getPreferences().alertSupport) return;
       notificationApi?.info({
         message: "New support message",
         description: data?.message,
@@ -266,6 +269,7 @@ const RootLayout: React.FC = () => {
 
     const onNewTicket = (who: "driver" | "rider") => (newTicket: { id?: string; subject?: string }) => {
       refreshTicketCount();
+      if (!getPreferences().alertSupport) return;
       notificationApi?.info({
         message: who === "driver" ? "Driver needs support" : "Rider needs support",
         description: newTicket?.subject || `A ${who} asked to talk to an agent.`,
@@ -580,7 +584,11 @@ const RootLayout: React.FC = () => {
     ? ["/PricingAndFareRules"]
     : location.pathname === "/driver-applications" && location.search.includes("view=video_kyc")
       ? ["/driver-video-kyc"]
-      : [location.pathname];
+      : location.pathname.startsWith("/drivers/")
+        ? ["/drivers"]
+        : location.pathname.startsWith("/riders/")
+          ? ["/customers"]
+          : [location.pathname];
   const roleLabel = role === "super_admin" ? "Super admin" : "Admin";
   const handleLogout = async () => {
     await dispatch(logoutAsync());

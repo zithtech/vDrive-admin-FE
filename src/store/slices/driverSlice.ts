@@ -1,4 +1,4 @@
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { createSlice, createAsyncThunk, isFulfilled } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import { logger } from "../../utils/logger";
 
@@ -46,6 +46,12 @@ export interface Driver {
   status_updated_at?: string;
   rating: number;
   total_trips: number;
+  /** When the driver last used the app (drivers.last_active). */
+  last_active?: string | null;
+  /** From the fleet list: the driver's app is connected right now. */
+  online_now?: boolean;
+  /** Fleet list only: compliance issues, worst first. */
+  compliance?: import("../../utils/compliance").ComplianceIssue[];
   availability: {
     online: boolean;
     last_active: string | null;
@@ -170,12 +176,15 @@ interface DriverState {
   loading: boolean;
   error: string | null;
   selectedDriver?: Driver;
+  /** Ticks after any change to a driver, so server-paged views know to reload. */
+  fleetVersion: number;
 }
 
 const initialState: DriverState = {
   drivers: [],
   loading: false,
   error: null,
+  fleetVersion: 0,
 };
 
 export const fetchDrivers = createAsyncThunk(
@@ -335,18 +344,6 @@ export const verifyDriverAccount = createAsyncThunk(
   },
 );
 
-export const deleteDriver = createAsyncThunk(
-  "drivers/deleteDriver",
-  async (driverId: string, { rejectWithValue }) => {
-    try {
-      await axiosIns.delete(`/admin/drivers/${driverId}`);
-      return driverId;
-    } catch (error: any) {
-      return rejectWithValue(error.response?.data?.message || "Failed to delete driver");
-    }
-  },
-);
-
 export const runDocumentOCR = createAsyncThunk(
   "drivers/runOCR",
   async (
@@ -413,6 +410,10 @@ const driverSlice = createSlice({
   reducers: {
     clearDrivers: (state) => {
       state.drivers = [];
+    },
+    /** Something changed drivers outside the thunks here (bulk actions, force offline). */
+    fleetChanged: (state) => {
+      state.fleetVersion += 1;
     },
   },
   extraReducers: (builder) => {
@@ -510,9 +511,22 @@ const driverSlice = createSlice({
         if (action.payload) {
           state.drivers.unshift(action.payload);
         }
-      });
+      })
+      .addMatcher(
+        isFulfilled(
+          updateDriverStatus,
+          updateDriverProfile,
+          updateDocumentStatus,
+          bulkVerifyDocuments,
+          verifyDriverAccount,
+          createDriverOffline,
+        ),
+        (state) => {
+          state.fleetVersion += 1;
+        },
+      );
   },
 });
 
-export const { clearDrivers } = driverSlice.actions;
+export const { clearDrivers, fleetChanged } = driverSlice.actions;
 export default driverSlice.reducer;

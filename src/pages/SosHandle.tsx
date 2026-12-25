@@ -302,7 +302,7 @@ const SosHandle: React.FC = () => {
 
   const openPerson = (p: Person) =>
     p.role === "driver"
-      ? navigate("/drivers", { state: { openDriverDrawer: p.linkId } })
+      ? navigate(p.linkId ? `/drivers/${encodeURIComponent(p.linkId)}` : "/drivers")
       : navigate("/customers", { state: { openCustomerDrawer: p.linkId } });
 
   const submitResolve = async (details: sosApi.ResolveSosDetails) => {

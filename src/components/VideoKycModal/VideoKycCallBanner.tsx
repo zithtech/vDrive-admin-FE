@@ -12,6 +12,7 @@ import {
 import type { KycSessionData } from "./VideoKycModal";
 import { getMediaUrl } from "../DriverDetails/DriverDetails";
 import { kycCallAudio } from "../../utils/kycCallAudio";
+import { getPreferences } from "../../utils/preferences";
 import { formatClockDuration } from "../../utils/kycWaitTime";
 
 export interface IncomingKycCallItem extends KycSessionData {
@@ -38,7 +39,8 @@ export const VideoKycCallBanner: React.FC<VideoKycCallBannerProps> = ({
   onRestoreActiveCall,
 }) => {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+  // Starts muted when the ringtone is turned off in Settings; the banner button still toggles it.
+  const [isMuted, setIsMuted] = useState<boolean>(() => !getPreferences().kycRingtone);
 
   const primaryCall = incomingCalls[0] || null;
   const primarySessionId = primaryCall?.sessionId;

@@ -10,6 +10,10 @@ export interface ModulePermissions {
   delete: boolean;
   /** Extra action, e.g. pricing.manage = activate or roll back live pricing. */
   manage?: boolean;
+  /** finance.configure = enforcement mode, minimum balance, cancellation policy. */
+  configure?: boolean;
+  /** revenue.export = download revenue lists and statements. */
+  export?: boolean;
 }
 
 export interface PermissionMap {

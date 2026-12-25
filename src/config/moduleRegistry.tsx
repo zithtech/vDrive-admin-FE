@@ -2,6 +2,7 @@ import React, { lazy, Suspense } from "react";
 import { Link, Navigate, type RouteObject } from "react-router-dom";
 import type { MenuProps } from "antd";
 import {
+  BadgeIndianRupee,
   Bell,
   CarFront,
   ChartColumn,
@@ -11,7 +12,6 @@ import {
   LifeBuoy,
   Mail,
   MapPinned,
-  MinusCircle,
   Percent,
   PhoneCall,
   PhoneOutgoing,
@@ -34,8 +34,6 @@ import { ModuleProtectedRoute } from "../components/ModuleProtectedRoute";
 import RouteLoadingFallback from "../components/RouteLoadingFallback";
 
 // ── Lazy-loaded pages (moved here from App.tsx) ──────────────────────────────
-// const Earnings = lazy(() => import("../pages/Earnings"));
-// const Wallet = lazy(() => import("../pages/Wallet"));
 const Profile = lazy(() => import("../pages/Profile"));
 const Settings = lazy(() => import("../pages/Settings"));
 const Customers = lazy(
@@ -54,6 +52,8 @@ const Drivers = lazy(
   () => import("../pages/Drivers") as Promise<{ default: React.ComponentType<any> }>,
 );
 const LiveTracking = lazy(() => import("../pages/LiveTracking"));
+const DriverProfile = lazy(() => import("../pages/DriverProfile"));
+const RiderProfile = lazy(() => import("../pages/RiderProfile"));
 const DriverApplications = lazy(
   () => import("../pages/DriverApplications") as Promise<{ default: React.ComponentType<any> }>,
 );
@@ -68,9 +68,6 @@ const DriverPricing = lazy(
 );
 const PricingAndFareRules = lazy(
   () => import("../pages/Pricing&FareRules") as Promise<{ default: React.ComponentType<any> }>,
-);
-const Deductions = lazy(
-  () => import("../pages/Deductions") as Promise<{ default: React.ComponentType<any> }>,
 );
 const RechargeLayout = lazy(
   () =>
@@ -103,6 +100,8 @@ const RideRechargePaymentsPage = lazy(
     }>,
 );
 const MainWalletPage = lazy(() => import("../pages/MainWallet/MainWalletPage"));
+const FinancePage = lazy(() => import("../pages/Finance/FinancePage"));
+const RevenuePage = lazy(() => import("../pages/Revenue/RevenuePage"));
 const RideWalletSettingsPage = lazy(
   () =>
     import("../pages/RideWallet/RideWalletSettingsPage") as Promise<{
@@ -138,13 +137,14 @@ const SosHistory = lazy(() => import("../pages/SosHistory"));
 
 type MenuItem = NonNullable<MenuProps["items"]>[number];
 
-export type TopLevelGroup = "dashboard" | "users_drivers" | "trips" | "plans" | "support";
+export type TopLevelGroup = "dashboard" | "users_drivers" | "trips" | "plans" | "revenue" | "support";
 
 export const TOP_LEVEL_GROUPS: { key: TopLevelGroup; label: string; defaultPath: string }[] = [
   { key: "dashboard", label: "Dashboard", defaultPath: "/" },
   { key: "users_drivers", label: "Riders & Drivers", defaultPath: "/customers" },
   { key: "trips", label: "Trips", defaultPath: "/TripDetails" },
   { key: "plans", label: "Plans & Coupons", defaultPath: "/PricingAndFareRules" },
+  { key: "revenue", label: "Revenue", defaultPath: "/revenue/overview" },
   { key: "support", label: "Support", defaultPath: "/support-tickets" },
 ];
 
@@ -186,26 +186,6 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     },
     menu: { label: <Link to="/">Dashboard</Link>, key: "/", icon: <LayoutDashboard size={16} strokeWidth={1.9} /> },
   },
-  /*
-  {
-    topGroup: "dashboard",
-    rbacModule: "dashboard",
-    route: { path: "earnings", element: protect("dashboard", <Earnings />) },
-    menu: { label: <Link to="/earnings">Earnings</Link>, key: "/earnings", icon: <TrendingUp size={16} strokeWidth={1.9} /> },
-  },
-  {
-    topGroup: "dashboard",
-    rbacModule: "dashboard",
-    route: { path: "wallet", element: protect("dashboard", <Wallet />) },
-    menu: { label: <Link to="/wallet">Wallet</Link>, key: "/wallet", icon: <Wallet size={16} strokeWidth={1.9} /> },
-  },
-  {
-    topGroup: "dashboard",
-    rbacModule: "dashboard",
-    route: { path: "subscription-dashboard", element: protect("dashboard", <SubscriptionDashboard />) },
-    menu: { label: <Link to="/subscription-dashboard">Subscriptions</Link>, key: "/subscription-dashboard", icon: <Layers size={16} strokeWidth={1.9} /> },
-  },
-  */
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
@@ -233,6 +213,12 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     topGroup: "users_drivers",
     rbacModule: "customers",
     route: { path: "riders", element: protect("customers", <Customers />) },
+  },
+  {
+    // Full rider profile. No menu entry: opened from the riders list and from links across the app.
+    topGroup: "users_drivers",
+    rbacModule: "customers",
+    route: { path: "riders/:id", element: protect("customers", <RiderProfile />) },
   },
   {
     topGroup: "users_drivers",
@@ -267,6 +253,12 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "drivers",
     route: { path: "drivers", element: protect("drivers", <Drivers />) },
     menu: { label: <Link to="/drivers">Drivers</Link>, key: "/drivers", icon: <CarFront size={16} strokeWidth={1.9} /> },
+  },
+  {
+    // Full driver profile. No menu entry: opened from the drivers list and from links across the app.
+    topGroup: "users_drivers",
+    rbacModule: "drivers",
+    route: { path: "drivers/:id", element: protect("drivers", <DriverProfile />) },
   },
   {
     topGroup: "users_drivers",
@@ -375,16 +367,11 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     },
   },
 
-  // Deductions
+  // The old Deductions page was removed; ride-wallet deductions are in the ride wallet's transactions.
   {
     topGroup: "plans",
-    rbacModule: "deductions",
-    route: { path: "Deductions", element: protect("deductions", <Deductions />) },
-    menu: {
-      label: <Link to="/Deductions">Deductions</Link>,
-      key: "/Deductions",
-      icon: <MinusCircle size={16} strokeWidth={1.9} />,
-    },
+    rbacModule: "recharge",
+    route: { path: "Deductions", element: <Navigate to="/ride-wallet/transactions" replace /> },
   },
 
   // 1. Recharge plans: what drivers buy (10x ride-wallet plans, offers, their payments)
@@ -482,6 +469,57 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
       label: <Link to="/main-wallet">Main wallet</Link>,
       key: "/main-wallet",
       icon: <Wallet size={16} strokeWidth={1.9} />,
+    },
+  },
+
+  // Finance: cancellation penalties, refunds (into wallets), cancellation policy
+  {
+    topGroup: "plans",
+    rbacModule: "finance",
+    route: {
+      path: "finance",
+      children: [
+        { index: true, element: <Navigate to="review" replace /> },
+        { path: ":tab", element: protect("finance", <FinancePage />) },
+      ],
+    },
+    menu: {
+      label: "Finance",
+      key: "/finance",
+      icon: <BadgeIndianRupee size={16} strokeWidth={1.9} />,
+      children: [
+        { label: <Link to="/finance/review">Review queue</Link>, key: "/finance/review" },
+        { label: <Link to="/finance/penalties">Penalties</Link>, key: "/finance/penalties" },
+        { label: <Link to="/finance/refunds">Refunds</Link>, key: "/finance/refunds" },
+        { label: <Link to="/finance/cancellations">Cancellations</Link>, key: "/finance/cancellations" },
+        { label: <Link to="/finance/settings">Settings &amp; policy</Link>, key: "/finance/settings" },
+        { label: <Link to="/finance/audit">Audit log</Link>, key: "/finance/audit" },
+      ],
+    },
+  },
+
+  // Revenue: money T2Drive received (ride recharges + driver and customer wallet top-ups)
+  {
+    topGroup: "revenue",
+    rbacModule: "revenue",
+    route: {
+      path: "revenue",
+      children: [
+        { index: true, element: <Navigate to="overview" replace /> },
+        { path: ":tab", element: protect("revenue", <RevenuePage />) },
+      ],
+    },
+    menu: {
+      label: "Revenue",
+      key: "/revenue",
+      icon: <ChartColumn size={16} strokeWidth={1.9} />,
+      children: [
+        { label: <Link to="/revenue/overview">Overview</Link>, key: "/revenue/overview" },
+        { label: <Link to="/revenue/recharges">Ride recharges</Link>, key: "/revenue/recharges" },
+        { label: <Link to="/revenue/topups">Wallet top-ups</Link>, key: "/revenue/topups" },
+        { label: <Link to="/revenue/credits">Credits given</Link>, key: "/revenue/credits" },
+        { label: <Link to="/revenue/reports">Yearly statement</Link>, key: "/revenue/reports" },
+      ],
     },
   },
 

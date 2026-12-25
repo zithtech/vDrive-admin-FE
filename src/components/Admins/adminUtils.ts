@@ -29,7 +29,7 @@ export const roleTone = (name?: string): Tone => (name === "super_admin" ? "bran
 
 export const prettyModule = (m: string) => m.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
-export const ACTION_ORDER = ["read", "create", "update", "delete", "manage", "verify", "assign"] as const;
+export const ACTION_ORDER = ["read", "create", "update", "delete", "manage", "configure", "export", "verify", "assign"] as const;
 export type PermAction = (typeof ACTION_ORDER)[number];
 
 export const ACTION_LABEL: Record<string, string> = {
@@ -38,6 +38,8 @@ export const ACTION_LABEL: Record<string, string> = {
   update: "Edit",
   delete: "Delete",
   manage: "Manage",
+  configure: "Configure",
+  export: "Export",
   verify: "Verify",
   assign: "Assign",
 };
@@ -48,6 +50,8 @@ export const ACTION_HINT: Record<string, string> = {
   update: "Change existing records",
   delete: "Remove records",
   manage: "Special operations for this module",
+  configure: "Change the module's settings and rules",
+  export: "Download lists and reports",
   verify: "Approve / reject documents and checks",
   assign: "Assign records to people",
 };

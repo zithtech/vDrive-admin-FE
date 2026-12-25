@@ -100,7 +100,7 @@ const PaymentDetail: React.FC<{ row: RideRechargePaymentRow | null; onClose: () 
                 <p className="truncate text-xs text-gray-500 dark:text-gray-400">{[row.t2d_id, row.driver_phone].filter(Boolean).join(" · ") || row.driver_id}</p>
               </div>
               {canSeeDrivers && (
-                <Button size="small" icon={<UserRound size={14} />} onClick={() => navigate("/drivers", { state: { openDriverDrawer: row.driver_id } })}>
+                <Button size="small" icon={<UserRound size={14} />} onClick={() => navigate(`/drivers/${encodeURIComponent(row.driver_id)}`)}>
                   Profile
                 </Button>
               )}

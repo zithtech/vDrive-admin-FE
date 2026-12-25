@@ -118,7 +118,7 @@ const RideWalletDrawer: React.FC<Props> = ({ driver, config, reloadKey, onClose,
                   </Button>
                 )}
                 {canSeeDrivers && (
-                  <Button icon={<UserRound size={14} />} onClick={() => navigate("/drivers", { state: { openDriverDrawer: w.driver_id } })}>
+                  <Button icon={<UserRound size={14} />} onClick={() => navigate(`/drivers/${encodeURIComponent(w.driver_id)}`)}>
                     Driver profile
                   </Button>
                 )}
