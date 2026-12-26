@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface PricingCombination {
   id: string;
@@ -39,7 +40,8 @@ export const fetchPricingCombinations = createAsyncThunk(
     try {
       const response = await axiosIns.get("/api/pricing-combinations");
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to fetch pricing combinations",
       );
@@ -54,7 +56,8 @@ export const addPricingCombination = createAsyncThunk(
       const response = await axiosIns.post("/api/pricing-combinations/create", combinationData);
       dispatch(fetchPricingCombinations());
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to add pricing combination");
     }
   },
@@ -73,7 +76,8 @@ export const updatePricingCombination = createAsyncThunk(
       );
       dispatch(fetchPricingCombinations());
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to update pricing combination",
       );
@@ -88,7 +92,8 @@ export const deletePricingCombination = createAsyncThunk(
       await axiosIns.delete(`/api/pricing-combinations/delete/${id}`);
       dispatch(fetchPricingCombinations());
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to delete pricing combination",
       );
@@ -105,7 +110,8 @@ export const bulkCreatePricingCombinations = createAsyncThunk(
       });
       dispatch(fetchPricingCombinations());
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to save pricing matrix");
     }
   },

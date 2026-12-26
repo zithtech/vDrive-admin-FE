@@ -23,6 +23,7 @@ import {
   UserRound,
   Wallet,
   X,
+  ShieldCheck,
 } from "lucide-react";
 import type { Customer } from "../../pages/Customers";
 import { getRiderOverview } from "../../api/riderProfileApi";
@@ -31,6 +32,7 @@ import { useAppSelector } from "../../store/hooks";
 import { formatStatusLabel } from "../../utils/driverStatus";
 import { getMediaUrl } from "../../utils/mediaUrl";
 import CallHistory from "../Calls/CallHistory";
+import RecordActivity from "../Activity/RecordActivity";
 import RiderHistoryPanel from "../CustomerDetails/RiderHistoryPanel";
 import { DeleteRiderModal, RiderStatusModal } from "../Customers/RiderStatusModal";
 import { actionsFor, RIDER_ACTIONS, type RiderAction } from "../Customers/riderActions";
@@ -72,6 +74,7 @@ const RiderProfileView = ({ rider, variant, tab, onTabChange, onClose, onExpand,
   const canUpdate = useHasPermission("customers", "update") || isSuperAdmin;
   const canDelete = useHasPermission("customers", "delete") || isSuperAdmin;
   const canSeeCalls = useHasPermission("support_tickets", "read");
+  const canSeeActivity = useHasPermission("audit", "read");
   const canSeeTrips = useHasPermission("trips", "read");
   const [action, setAction] = useState<RiderAction | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -136,6 +139,9 @@ const RiderProfileView = ({ rider, variant, tab, onTabChange, onClose, onExpand,
       ? [{ key: "calls" as const, label: "Calls", icon: <PhoneCall size={15} />, content: () => <CallHistory party="user" personId={rider.id} phone={rider.phone_number} /> }]
       : []),
     { key: "history", label: page ? "History & notes" : "Notes & history", icon: <History size={15} />, content: () => <RiderHistoryPanel key={rider.id} riderId={rider.id} /> },
+    ...(canSeeActivity
+      ? [{ key: "activity" as const, label: "Admin activity", icon: <ShieldCheck size={15} />, content: () => <RecordActivity key={rider.id} entityType="rider" entityId={rider.id} noun="rider" /> }]
+      : []),
   ];
   const tabs = page ? all : all.filter((t) => DRAWER_TABS.includes(t.key));
   const current = tabs.find((t) => t.key === tab) || tabs[0];

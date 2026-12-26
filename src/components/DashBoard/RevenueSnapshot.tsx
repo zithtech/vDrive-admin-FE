@@ -9,6 +9,8 @@ import { SOURCE_LABEL, SOURCE_ORDER, sourceColors } from "../Revenue/revenueForm
 import { useTheme } from "../../contexts/ThemeContext";
 
 const fmt = (d: dayjs.Dayjs) => d.format("YYYY-MM-DD");
+const isSummary = (v: unknown): v is RevenueSummary =>
+  !!v && typeof v === "object" && typeof (v as RevenueSummary).total?.amount_paise === "number" && !!(v as RevenueSummary).by_source;
 
 const Figure = ({ label, s, loading }: { label: string; s: RevenueSummary | null; loading: boolean }) => (
   <div className="min-w-0">
@@ -42,8 +44,9 @@ const RevenueSnapshot: React.FC = () => {
       revenueApi.summary({ from: fmt(now.startOf("month")), to: fmt(now) }),
     ])
       .then(([t, m]) => {
-        setToday(t);
-        setMonth(m);
+        // An unexpected answer shows dashes instead of crashing the dashboard.
+        setToday(isSummary(t) ? t : null);
+        setMonth(isSummary(m) ? m : null);
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -68,7 +71,7 @@ const RevenueSnapshot: React.FC = () => {
           <div className="flex h-2.5 gap-[2px] overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800" role="img" aria-label="This month by source">
             {total > 0 &&
               SOURCE_ORDER.map((s) => {
-                const amt = month?.by_source[s].amount_paise ?? 0;
+                const amt = month?.by_source[s]?.amount_paise ?? 0;
                 return amt > 0 ? <div key={s} style={{ width: `${(amt / total) * 100}%`, background: colors[s] }} /> : null;
               })}
           </div>
@@ -77,7 +80,7 @@ const RevenueSnapshot: React.FC = () => {
               <span key={s} className="flex items-center gap-1.5 text-[12px] text-gray-600 dark:text-gray-300">
                 <span className="h-2.5 w-2.5 rounded-sm" style={{ background: colors[s] }} />
                 {SOURCE_LABEL[s]}
-                <span className="font-semibold tabular-nums text-gray-900 dark:text-gray-50">{rs(month?.by_source[s].amount_paise)}</span>
+                <span className="font-semibold tabular-nums text-gray-900 dark:text-gray-50">{rs(month?.by_source[s]?.amount_paise)}</span>
               </span>
             ))}
           </div>

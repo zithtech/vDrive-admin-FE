@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { Button, Result } from "antd";
 import axiosIns from "../api/axios";
-import FullScreenLoader from "../components/FullScreenLoader";
+import BrandLoader from "../components/BrandLoader";
+import { asApiError } from "../utils/apiError";
 
 const VerifyEmail = () => {
   const [searchParams] = useSearchParams();
@@ -27,7 +28,8 @@ const VerifyEmail = () => {
       try {
         await axiosIns.post("/api/auth/verify-email", { token });
         setStatus("success");
-      } catch (error: any) {
+      } catch (caught) {
+        const error = asApiError(caught);
         setStatus("error");
         setErrorMessage(
           error.response?.data?.message || "Failed to verify email. The token might be invalid or expired."
@@ -39,7 +41,7 @@ const VerifyEmail = () => {
   }, [token]);
 
   if (status === "loading") {
-    return <FullScreenLoader />;
+    return <BrandLoader message="Verifying your email…" />;
   }
 
   return (

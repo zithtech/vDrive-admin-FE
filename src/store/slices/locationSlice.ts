@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import axios from "axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface Country {
   id: string;
@@ -238,7 +239,8 @@ export const createArea = createAsyncThunk(
     try {
       const response = await axiosIns.post("/api/locations/areas", data);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to create area");
     }
   },
@@ -250,7 +252,8 @@ export const fetchLocationByZipcode = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/locations/zipcode/${zipcode}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       if (error.response?.status === 404) {
         return rejectWithValue("not_found");
       }
@@ -267,7 +270,8 @@ export const fetchCountryById = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/locations/country/${id}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch country");
     }
   },
@@ -279,7 +283,8 @@ export const fetchStateById = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/locations/state/${id}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch state");
     }
   },
@@ -306,7 +311,8 @@ export const fetchAreaById = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/locations/area/${id}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch area");
     }
   },

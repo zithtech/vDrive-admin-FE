@@ -1,7 +1,15 @@
 import axios, { AxiosError } from "axios";
 import type { InternalAxiosRequestConfig } from "axios";
+
+declare module "axios" {
+  interface AxiosRequestConfig {
+    /** Don't show the global error toast for this request; the caller handles failures. */
+    silent?: boolean;
+  }
+}
 import { messageApi } from "../utilities/antdStaticHolder";
 import { logger } from "../utils/logger";
+import { reportError, stripQuery } from "../monitoring";
 
 // Create Axios instance
 const axiosIns = axios.create({
@@ -37,9 +45,9 @@ axiosIns.interceptors.request.use(
 
 // Response Interceptor
 let isRefreshing = false;
-let failedQueue: any[] = [];
+let failedQueue: { resolve: (token: string | null) => void; reject: (error: unknown) => void }[] = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach((prom) => {
     if (error) {
       prom.reject(error);
@@ -72,10 +80,15 @@ axiosIns.interceptors.response.use(
       logger.error(`❌ API Error: ${originalRequest?.url}`, error);
     }
 
-    // Handle 401 Unauthorized (Token Expired)
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // Handle 401 Unauthorized (Token Expired).
+    // Not for the sign-in / password-reset calls: there a 401 means wrong credentials, not an
+    // expired session, and the screen should show the server's message instead of "Session expired".
+    const isAuthCall = /\/api\/auth\/(signin|refresh-token|forgot-password|verify-reset-code|reset-password)$/i.test(
+      (originalRequest?.url || "").split("?")[0],
+    );
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthCall) {
       if (isRefreshing) {
-        return new Promise(function (resolve, reject) {
+        return new Promise<string | null>(function (resolve, reject) {
           failedQueue.push({ resolve, reject });
         })
           .then((token) => {
@@ -131,14 +144,22 @@ axiosIns.interceptors.response.use(
       }
     }
 
+    // Server faults go to error tracking (no-op without a DSN). Only method, route and
+    // status are sent: no query string, headers or bodies.
+    if (error.response && error.response.status >= 500) {
+      reportError(new Error(`API ${error.response.status} ${(originalRequest?.method || "get").toUpperCase()} ${stripQuery(originalRequest?.url || "")}`), {
+        status: error.response.status,
+      });
+    }
+
     // Global Error Handling for other errors (500, 403, etc.)
     if (error.response && error.response.status !== 401) {
       // Check if the request explicitly opted out of global error toasts
-      if ((originalRequest as any)?.silent) {
+      if (originalRequest?.silent) {
         return Promise.reject(error);
       }
 
-      const resData = error.response?.data as any;
+      const resData = error.response?.data as string | { message?: string; error?: string } | undefined;
       let errorMessage =
         (typeof resData === "string" ? resData : resData?.message || resData?.error) ||
         "An unexpected error occurred.";
@@ -158,7 +179,7 @@ axiosIns.interceptors.response.use(
         });
       }
     } else if (error.code === "ERR_NETWORK") {
-      if ((originalRequest as any)?.silent) {
+      if (originalRequest?.silent) {
         return Promise.reject(error);
       }
       if (messageApi) {

@@ -23,7 +23,7 @@ export const datesForPeriod = (p: Period) => {
   return { from: from.toISOString().split("T")[0], to: to.toISOString().split("T")[0] };
 };
 
-export const PROFILE_TABS = ["overview", "documents", "performance", "trips", "wallet", "ratings", "sos", "calls", "history"] as const;
+export const PROFILE_TABS = ["overview", "documents", "performance", "trips", "wallet", "ratings", "sos", "calls", "history", "activity"] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 export const isProfileTab = (v: string | null): v is ProfileTab => !!v && (PROFILE_TABS as readonly string[]).includes(v);
 

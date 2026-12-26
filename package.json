@@ -17,6 +17,7 @@
     "@googlemaps/markerclusterer": "^2.6.2",
     "@react-google-maps/api": "^2.20.7",
     "@reduxjs/toolkit": "^2.9.2",
+    "@sentry/react": "^11.29.0",
     "@tailwindcss/vite": "^4.1.12",
     "agora-rtc-sdk-ng": "^4.24.9",
     "antd": "^6.1.2",
@@ -45,6 +46,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.33.0",
+    "@playwright/test": "^1.66.1",
     "@types/js-cookie": "^3.0.6",
     "@types/lodash": "^4.17.20",
     "@types/node": "^24.11.0",

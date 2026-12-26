@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk, isFulfilled } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import { logger } from "../../utils/logger";
+import { asApiError } from "../../utils/apiError";
 
 export type DriverStatus =
   | "active"
@@ -226,7 +227,8 @@ export const fetchDrivers = createAsyncThunk(
       }
 
       return extractedData;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Something went wrong");
     }
   },
@@ -248,7 +250,8 @@ export const updateDriverStatus = createAsyncThunk(
         ...(status_reason ? { status_reason } : {}),
       });
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to update status");
     }
   },
@@ -263,7 +266,8 @@ export const updateDriverProfile = createAsyncThunk(
     try {
       const response = await axiosIns.patch(`/api/drivers/${driver_id}`, data);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to update profile");
     }
   },
@@ -290,7 +294,8 @@ export const updateDocumentStatus = createAsyncThunk(
         reason,
       });
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to update document status");
     }
   },
@@ -302,7 +307,8 @@ export const bulkVerifyDocuments = createAsyncThunk(
     try {
       const response = await axiosIns.patch(`/api/drivers/documents/bulk-verify/${driver_id}`);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to bulk verify documents");
     }
   },
@@ -314,7 +320,8 @@ export const fetchDocumentHistory = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/drivers/documents/history/${document_id}`);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to fetch document history");
     }
   },
@@ -326,7 +333,8 @@ export const resetDriverPassword = createAsyncThunk(
     try {
       const response = await axiosIns.post(`/api/drivers/${driver_id}/reset-password`);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to reset password");
     }
   },
@@ -338,7 +346,8 @@ export const verifyDriverAccount = createAsyncThunk(
     try {
       const response = await axiosIns.post(`/api/drivers/admin-verify/${driver_id}`);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(err.response?.data?.message || "Failed to verify driver account");
     }
   },
@@ -360,7 +369,8 @@ export const runDocumentOCR = createAsyncThunk(
         document_type,
       });
       return { document_id, extracted_data: response.data.data };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to run OCR");
     }
   },
@@ -396,7 +406,8 @@ export const createDriverOffline = createAsyncThunk(
     try {
       const response = await axiosIns.post("/api/drivers", payload);
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to create driver",
       );

@@ -98,7 +98,7 @@ const RecentBookingsTable: React.FC<RecentBookingsTableProps> = ({ bookings, loa
       title="Recent bookings"
       description="Latest rides across the platform"
       className="flex-1 min-h-0 flex flex-col"
-      bodyClassName="flex-1 min-h-0 p-0 overflow-auto"
+      bodyClassName="flex-1 min-h-0 p-0 overflow-auto custom-scrollbar"
       action={
         <button
           type="button"
@@ -109,23 +109,27 @@ const RecentBookingsTable: React.FC<RecentBookingsTableProps> = ({ bookings, loa
         </button>
       }
     >
-      <Table<Booking>
-        className="vd-table"
-        columns={columns}
-        dataSource={bookings || []}
-        loading={loading}
-        pagination={false}
-        size="small"
-        rowKey={(r) => idOf(r) || `${r.customerName}-${r.time}`}
-        scroll={{ x: 560 }}
-        onRow={(r) => ({
-          onClick: () => idOf(r) && navigate(`/TripDetails?selected=${idOf(r)}`),
-          className: idOf(r) ? "cursor-pointer" : undefined,
-        })}
-        locale={{
-          emptyText: <EmptyState icon={<CalendarClock size={18} />} title="No bookings yet" description="New rides show up here as they're booked." />,
-        }}
-      />
+      {!loading && !bookings?.length ? (
+        // Not inside the table: there the message took the table's width and height and made the card scroll.
+        <div className="flex h-full items-center justify-center py-6">
+          <EmptyState icon={<CalendarClock size={18} />} title="No bookings yet" description="New rides show up here as they're booked." />
+        </div>
+      ) : (
+        <Table<Booking>
+          className="vd-table"
+          columns={columns}
+          dataSource={bookings || []}
+          loading={loading}
+          pagination={false}
+          size="small"
+          rowKey={(r) => idOf(r) || `${r.customerName}-${r.time}`}
+          scroll={{ x: 560 }}
+          onRow={(r) => ({
+            onClick: () => idOf(r) && navigate(`/TripDetails?selected=${idOf(r)}`),
+            className: idOf(r) ? "cursor-pointer" : undefined,
+          })}
+        />
+      )}
     </SectionCard>
   );
 };

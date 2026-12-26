@@ -1,7 +1,7 @@
 import dayjs from "dayjs";
 import type { Customer } from "../../pages/Customers";
 
-export const RIDER_PROFILE_TABS = ["overview", "trips", "wallet", "coupons", "ratings", "sos", "calls", "history"] as const;
+export const RIDER_PROFILE_TABS = ["overview", "trips", "wallet", "coupons", "ratings", "sos", "calls", "history", "activity"] as const;
 export type RiderProfileTab = (typeof RIDER_PROFILE_TABS)[number];
 export const isRiderProfileTab = (v: string | null): v is RiderProfileTab => !!v && (RIDER_PROFILE_TABS as readonly string[]).includes(v);
 

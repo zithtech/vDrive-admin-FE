@@ -5,8 +5,8 @@ import type { InputRef } from "antd";
 import axiosIns from "../api/axios";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { loginAsync } from "../store/slices/authSlice";
-import FullScreenLoader from "../components/FullScreenLoader";
 import logoLight from "../assets/logo-light.png";
+import { asApiError } from "../utils/apiError";
 
 export interface Login {
   userName: string;
@@ -34,7 +34,7 @@ const Login = () => {
   }, [isAuthenticated, navigate]);
 
   const handleLogin = (evt: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = evt?.target;
+    const { name, value } = evt.target;
     setLogin((prev) => ({
       ...prev,
       [name]: value,
@@ -69,7 +69,8 @@ const Login = () => {
       try {
         await dispatch(loginAsync(login)).unwrap();
         navigate("/");
-      } catch (error: any) {
+      } catch (caught) {
+        const error = asApiError(caught);
         console.error("Login failed", error);
         setErrors({
           password: typeof error === "string" ? error : "Login failed. Please check your credentials and try again.",
@@ -93,7 +94,8 @@ const Login = () => {
     try {
       await axiosIns.post('/api/auth/resend-verification', { email: login.userName });
       message.success("Verification email has been resent successfully!");
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       console.error("Failed to resend verification email", error);
       message.error(error.response?.data?.message || "Failed to resend verification email");
     } finally {
@@ -105,7 +107,6 @@ const Login = () => {
 
   return (
     <main className="premium-auth-bg">
-      {loading && <FullScreenLoader />}
 
       {/* Decorative background visual elements */}
       <div className="absolute top-1/4 left-1/3 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />

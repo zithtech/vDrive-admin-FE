@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface Coupon {
   id: string;
@@ -48,7 +49,8 @@ export const fetchCoupons = createAsyncThunk(
       // The API returns 10 rows unless asked for more, and every save refetches with no params.
       const response = await axiosIns.get("/api/coupons", { params: params ?? COUPON_LIST_PARAMS });
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch coupons");
     }
   },
@@ -61,7 +63,8 @@ export const addCoupon = createAsyncThunk(
       const response = await axiosIns.post("/api/coupons/create", couponData);
       dispatch(fetchCoupons());
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to add coupon");
     }
   },
@@ -77,7 +80,8 @@ export const updateCoupon = createAsyncThunk(
       const response = await axiosIns.patch(`/api/coupons/update/${id}`, couponData);
       dispatch(fetchCoupons());
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update coupon");
     }
   },
@@ -90,7 +94,8 @@ export const updateCouponStatus = createAsyncThunk(
       await axiosIns.patch(`/api/coupons/status/${id}`, { is_active });
       dispatch(fetchCoupons());
       return { id, is_active };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to toggle coupon status");
     }
   },
@@ -103,7 +108,8 @@ export const deleteCoupon = createAsyncThunk(
       await axiosIns.delete(`/api/coupons/delete/${id}`);
       dispatch(fetchCoupons());
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete coupon");
     }
   },

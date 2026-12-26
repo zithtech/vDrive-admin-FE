@@ -29,7 +29,6 @@ import {
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { logoutAsync, fetchCurrentUser } from "./store/slices/authSlice";
 import { fetchDrivers } from "./store/slices/driverSlice";
-import FullScreenLoader from "./components/FullScreenLoader";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { AntdStaticHolder, notificationApi } from "./utilities/antdStaticHolder";
 import { getPreferences } from "./utils/preferences";
@@ -48,15 +47,44 @@ import RouteLoadingFallback from "./components/RouteLoadingFallback";
 
 
 const SignUp = lazy(
-  () => import("./signup/Signup") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./signup/Signup") as Promise<{ default: React.ComponentType }>,
 );
-const Login = lazy(() => import("./login/Login") as Promise<{ default: React.ComponentType<any> }>);
+const Login = lazy(() => import("./login/Login") as Promise<{ default: React.ComponentType }>);
 const ResetPassword = lazy(
-  () => import("./login/ResetPassword") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./login/ResetPassword") as Promise<{ default: React.ComponentType }>,
 );
 const VerifyEmail = lazy(
-  () => import("./pages/VerifyEmail") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./pages/VerifyEmail") as Promise<{ default: React.ComponentType }>,
 );
+
+/** Socket payloads the shell reacts to. Only the fields read here are typed. */
+interface DriverSocketEvent {
+  eventType?: string;
+  message?: string;
+}
+interface KycCallEvent {
+  sessionId?: string;
+  action?: string;
+}
+type TripPlace = string | { address?: string };
+interface NewTripAlert {
+  id?: string | number;
+  pickupLocation?: TripPlace;
+  dropoffLocation?: TripPlace;
+}
+type NewUserAlert = {
+  id?: string | number;
+  full_name?: string;
+  fullName?: string;
+  phone_number?: string;
+  phoneNumber?: string;
+};
+interface VerificationAlert {
+  tripId?: string | number;
+  driverId?: string | number;
+}
+const placeText = (place?: TripPlace) =>
+  (typeof place === "string" ? place : place?.address) || "N/A";
 
 const { Content, Sider, Header } = Layout;
 
@@ -125,7 +153,7 @@ const initialsOf = (name?: string) =>
 const RootLayout: React.FC = () => {
   const dispatch = useAppDispatch();
   const { isAuthenticated, loading, currentUser, role } = useAppSelector((state) => state.auth);
-  const { drivers } = useAppSelector((state: any) => state.drivers);
+  const { drivers } = useAppSelector((state) => state.drivers);
   const location = useLocation();
   const pathnameRef = useRef(location.pathname);
   pathnameRef.current = location.pathname;
@@ -136,7 +164,7 @@ const RootLayout: React.FC = () => {
   const awaitingCount = useMemo(() => {
     if (!drivers || !Array.isArray(drivers)) return 0;
     return drivers.filter(
-      (d: any) =>
+      (d) =>
         d.status === "pending" ||
         d.status === "pending_verification" ||
         d.onboarding_status === "DOCS_SUBMITTED" ||
@@ -176,7 +204,7 @@ const RootLayout: React.FC = () => {
       try {
         const { data: verifications } = await axiosIns.get("/api/trip-verification/pending", {
           silent: true,
-        } as any);
+        });
         if (verifications?.success) {
           setPendingVerificationsCount(verifications.data.length || 0);
         }
@@ -206,7 +234,7 @@ const RootLayout: React.FC = () => {
   useEffect(() => {
     if (!socket) return;
 
-    const handleDriverEvent = (data: any) => {
+    const handleDriverEvent = (data: DriverSocketEvent) => {
       if (
         data.eventType === "TRIP_VERIFICATION_APPROVED" ||
         data.eventType === "TRIP_VERIFICATION_REJECTED"
@@ -283,7 +311,7 @@ const RootLayout: React.FC = () => {
     socket.on("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
     socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", onRiderTicket);
 
-    socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: any) => {
+    socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: IncomingKycCallItem) => {
       logger.info("📹 [Socket] Incoming Video KYC Request:", kycData);
       dispatch(fetchDrivers());
       if (kycData?.sessionId) {
@@ -304,7 +332,7 @@ const RootLayout: React.FC = () => {
       setIncomingKycCalls((prev) => prev.filter((item) => item.sessionId !== sessionId));
     };
 
-    socket.on("ADMIN_VIDEO_KYC_CANCELLED", (data: any) => {
+    socket.on("ADMIN_VIDEO_KYC_CANCELLED", (data: KycCallEvent) => {
       dispatch(fetchDrivers());
       removeIncomingCall(data?.sessionId);
       if (data?.action !== "HANGUP" && data?.action !== "TIMEOUT") {
@@ -317,12 +345,12 @@ const RootLayout: React.FC = () => {
       }
     });
 
-    socket.on("VIDEO_KYC_CALL_ACCEPTED", (data: any) => {
+    socket.on("VIDEO_KYC_CALL_ACCEPTED", (data: KycCallEvent) => {
       removeIncomingCall(data?.sessionId);
       dispatch(fetchDrivers());
     });
 
-    socket.on("VIDEO_KYC_CALL_TIMEOUT", (data: any) => {
+    socket.on("VIDEO_KYC_CALL_TIMEOUT", (data: KycCallEvent) => {
       removeIncomingCall(data?.sessionId);
       dispatch(fetchDrivers());
     });
@@ -347,7 +375,7 @@ const RootLayout: React.FC = () => {
   }, [socket]);
 
   const handleNewTrip = useCallback(
-    (newTrip: any) => {
+    (newTrip: NewTripAlert) => {
       logger.info("New trip received", newTrip);
 
       const key = `trip-${newTrip.id}`; // unique key per notification
@@ -367,7 +395,7 @@ const RootLayout: React.FC = () => {
               <div>
                 <div style={{ fontSize: 11, color: "#888", fontWeight: 500 }}>PICKUP</div>
                 <div style={{ fontSize: 13, color: "#000" }}>
-                  {newTrip.pickupLocation?.address || newTrip.pickupLocation || "N/A"}
+                  {placeText(newTrip.pickupLocation)}
                 </div>
               </div>
             </div>
@@ -378,7 +406,7 @@ const RootLayout: React.FC = () => {
               <div>
                 <div style={{ fontSize: 11, color: "#888", fontWeight: 500 }}>DROP-OFF</div>
                 <div style={{ fontSize: 13, color: "#000" }}>
-                  {newTrip.dropoffLocation?.address || newTrip.dropoffLocation || "N/A"}
+                  {placeText(newTrip.dropoffLocation)}
                 </div>
               </div>
             </div>
@@ -419,7 +447,7 @@ const RootLayout: React.FC = () => {
   useAdminTripAlert(handleNewTrip);
 
   const handleNewUser = useCallback(
-    (newUser: any) => {
+    (newUser: NewUserAlert) => {
       logger.info("New user registered", newUser);
 
       const key = `user-${newUser.id || Date.now()}`;
@@ -478,7 +506,7 @@ const RootLayout: React.FC = () => {
   useUserAlert(handleNewUser);
 
   const handleNewVerification = useCallback(
-    (data: any) => {
+    (data: VerificationAlert) => {
       logger.info("New trip verification requested", data);
 
       const key = `verify-${data.tripId || Date.now()}`;
@@ -650,10 +678,10 @@ const RootLayout: React.FC = () => {
             titleMarginTop: 0,
           },
           Segmented: {
-            trackBg: isDarkMode ? "#1f2937" : "#f1f3f5",
+            trackBg: isDarkMode ? "#0b1120" : "#f1f3f5",
             itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
             itemSelectedColor: isDarkMode ? "#f9fafb" : "#111827",
-            itemSelectedBg: isDarkMode ? "#111827" : "#ffffff",
+            itemSelectedBg: isDarkMode ? "#273244" : "#ffffff",
           },
           Card: {
             borderRadiusLG: 12,
@@ -672,7 +700,6 @@ const RootLayout: React.FC = () => {
     >
       <AntdApp>
         <AntdStaticHolder />
-        {loading && <FullScreenLoader />}
         <Layout hasSider={!isMobile && isAuthenticated && location.pathname !== "/login"}>
           {!isMobile && isAuthenticated && location.pathname !== "/login" && (
             <Sider

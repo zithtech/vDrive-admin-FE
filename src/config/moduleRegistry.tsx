@@ -27,6 +27,7 @@ import {
   Video,
   Wallet,
   WalletCards,
+  History,
 } from "lucide-react";
 
 import DashBoard from "../pages/DashBoard";
@@ -37,66 +38,66 @@ import RouteLoadingFallback from "../components/RouteLoadingFallback";
 const Profile = lazy(() => import("../pages/Profile"));
 const Settings = lazy(() => import("../pages/Settings"));
 const Customers = lazy(
-  () => import("../pages/Customers") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Customers") as Promise<{ default: React.ComponentType }>,
 );
 const Admins = lazy(
-  () => import("../pages/Admins") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Admins") as Promise<{ default: React.ComponentType }>,
 );
 const InvoiceTemplates = lazy(
-  () => import("../pages/InvoiceTemplates") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/InvoiceTemplates") as Promise<{ default: React.ComponentType }>,
 );
 const TripDetails = lazy(
-  () => import("../pages/TripDetails") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/TripDetails") as Promise<{ default: React.ComponentType }>,
 );
 const Drivers = lazy(
-  () => import("../pages/Drivers") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Drivers") as Promise<{ default: React.ComponentType }>,
 );
 const LiveTracking = lazy(() => import("../pages/LiveTracking"));
 const DriverProfile = lazy(() => import("../pages/DriverProfile"));
 const RiderProfile = lazy(() => import("../pages/RiderProfile"));
 const DriverApplications = lazy(
-  () => import("../pages/DriverApplications") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/DriverApplications") as Promise<{ default: React.ComponentType }>,
 );
 const DrivingTestManagement = lazy(
-  () => import("../pages/DrivingTestManagement") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/DrivingTestManagement") as Promise<{ default: React.ComponentType }>,
 );
 const DriverOfflineOnboarding = lazy(
-  () => import("../pages/DriverOfflineOnboarding") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/DriverOfflineOnboarding") as Promise<{ default: React.ComponentType }>,
 );
 const DriverPricing = lazy(
-  () => import("../pages/DriverPricing") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/DriverPricing") as Promise<{ default: React.ComponentType }>,
 );
 const PricingAndFareRules = lazy(
-  () => import("../pages/Pricing&FareRules") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Pricing&FareRules") as Promise<{ default: React.ComponentType }>,
 );
 const RechargeLayout = lazy(
   () =>
     import("../pages/RechargePlans/RechargeLayout") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const RideRechargePlansPage = lazy(
   () =>
     import("../pages/RideWallet/RideRechargePlansPage") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const DriverRideWalletsPage = lazy(
   () =>
     import("../pages/RideWallet/DriverRideWalletsPage") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const RideWalletTransactionsPage = lazy(
   () =>
     import("../pages/RideWallet/RideWalletTransactionsPage") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const RideRechargePaymentsPage = lazy(
   () =>
     import("../pages/RideWallet/RideRechargePaymentsPage") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const MainWalletPage = lazy(() => import("../pages/MainWallet/MainWalletPage"));
@@ -105,33 +106,34 @@ const RevenuePage = lazy(() => import("../pages/Revenue/RevenuePage"));
 const RideWalletSettingsPage = lazy(
   () =>
     import("../pages/RideWallet/RideWalletSettingsPage") as Promise<{
-      default: React.ComponentType<any>;
+      default: React.ComponentType;
     }>,
 );
 const SubscriptionOffers = lazy(
-  () => import("../pages/Promotions") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Promotions") as Promise<{ default: React.ComponentType }>,
 );
 const TripTransactions = lazy(
-  () => import("../pages/TripTransactions") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/TripTransactions") as Promise<{ default: React.ComponentType }>,
 );
-const Tax = lazy(() => import("../pages/Tax") as Promise<{ default: React.ComponentType<any> }>);
+const Tax = lazy(() => import("../pages/Tax") as Promise<{ default: React.ComponentType }>);
 const PricingCombinations = lazy(
-  () => import("../pages/PricingCombinations") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/PricingCombinations") as Promise<{ default: React.ComponentType }>,
 );
 const Coupons = lazy(
-  () => import("../pages/Coupons") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/Coupons") as Promise<{ default: React.ComponentType }>,
 );
 const DriverReconciliation = lazy(
-  () => import("../pages/DriverReconciliation") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/DriverReconciliation") as Promise<{ default: React.ComponentType }>,
 );
 const TripVerifications = lazy(
-  () => import("../pages/TripVerifications") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("../pages/TripVerifications") as Promise<{ default: React.ComponentType }>,
 );
 const Notifications = lazy(() => import("../pages/Notifications"));
 const SupportTickets = lazy(() => import("../pages/SupportTickets"));
 const SosHandle = lazy(() => import("../pages/SosHandle"));
 const SupportAnalytics = lazy(() => import("../pages/SupportAnalytics"));
 const SupportCalls = lazy(() => import("../pages/SupportCalls"));
+const ActivityLog = lazy(() => import("../pages/ActivityLog"));
 const CustomerEnquiries = lazy(() => import("../pages/CustomerEnquiries"));
 const SosHistory = lazy(() => import("../pages/SosHistory"));
 
@@ -166,6 +168,9 @@ const protect = (module: string | string[], node: React.ReactNode): React.ReactN
   </Suspense>
 );
 
+/** Pages about the admin's own account: open to every signed-in admin, whatever their role. */
+const ownAccount = (node: React.ReactNode): React.ReactNode => <Suspense fallback={<RouteLoadingFallback />}>{node}</Suspense>;
+
 /**
  * Single source of truth for protected pages: each entry contributes a route and
  * (optionally) a sidebar item. Order = sidebar order. Adding a page = add one entry
@@ -194,12 +199,12 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
-    route: { path: "profile", element: protect("dashboard", <Profile />) },
+    route: { path: "profile", element: ownAccount(<Profile />) },
   },
   {
     topGroup: "dashboard",
     rbacModule: "dashboard",
-    route: { path: "settings", element: protect("dashboard", <Settings />) },
+    route: { path: "settings", element: ownAccount(<Settings />) },
   },
 
   // Riders
@@ -325,6 +330,14 @@ export const MODULE_REGISTRY: ModuleEntry[] = [
     rbacModule: "admins",
     route: { path: "admins", element: protect("admins", <Admins />) },
     menu: { label: <Link to="/admins">Admins</Link>, key: "/admins", icon: <ShieldUser size={16} strokeWidth={1.9} /> },
+  },
+
+  // Activity log: every admin action (audit.read)
+  {
+    topGroup: "dashboard",
+    rbacModule: "audit",
+    route: { path: "activity-log", element: protect("audit", <ActivityLog />) },
+    menu: { label: <Link to="/activity-log">Activity log</Link>, key: "/activity-log", icon: <History size={16} strokeWidth={1.9} /> },
   },
 
   // Trip Details

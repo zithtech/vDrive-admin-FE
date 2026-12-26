@@ -26,6 +26,7 @@ import HotspotTypes from "../components/DriverPricing/HotspotTypes";
 import { ArrowLeft, Eye, IndianRupee } from "lucide-react";
 import { PageHeader, SegmentedTabs } from "../components/ui";
 import { useHasPermission } from "../hooks/usePermission";
+import { errorText } from "../utils/apiError";
 
 const DRIVER_TYPES: UserType[] = ["normal-driver", "premium-driver", "elite-driver"];
 
@@ -251,9 +252,9 @@ const DriverPricing = () => {
       } else {
         navigate("/PricingAndFareRules");
       }
-    } catch (error: any) {
-      console.error("Save error:", error);
-      message.error(error || "Failed to save pricing rule");
+    } catch (caught) {
+      console.error("Save error:", caught);
+      message.error(errorText(caught, "Failed to save pricing rule"));
     }
   };
 

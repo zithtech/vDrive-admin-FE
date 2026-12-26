@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, MinusCircle, PenLine, ShieldCheck, XCircle
 import type { PersonalDetails } from "./PersonalDetailsStep";
 import type { AddressDetails } from "./AddressStep";
 import type { DocumentItem } from "./DocumentUploadStep";
-import { DOCUMENT_CONFIGS } from "./DocumentUploadStep";
+import { DOCUMENT_CONFIGS } from "./documentConfigs";
 import { StepHeading } from "./FormBits";
 
 interface Props {

@@ -21,28 +21,13 @@ import dayjs from "dayjs";
 import axiosIns from "../../api/axios";
 import type { Driver } from "../../store/slices/driverSlice";
 import { getMediaUrl } from "../DriverDetails/DriverDetails";
+import { asApiError, errorText } from "../../utils/apiError";
+
+import { DEFAULT_TIME_SLOTS, type TimeSlotOption } from "./kycSlots";
 
 const { TextArea } = Input;
 
-export interface TimeSlotOption {
-  id: string;
-  label: string; // e.g. "04:00 PM – 05:00 PM"
-  startTime: string; // "16:00"
-  endTime: string;   // "17:00"
-  isBooked?: boolean;
-  bookedDriverName?: string;
-}
-
-export const DEFAULT_TIME_SLOTS: TimeSlotOption[] = [
-  { id: "slot_09_10", label: "09:00 AM – 10:00 AM", startTime: "09:00", endTime: "10:00" },
-  { id: "slot_10_11", label: "10:00 AM – 11:00 AM", startTime: "10:00", endTime: "11:00" },
-  { id: "slot_11_12", label: "11:00 AM – 12:00 PM", startTime: "11:00", endTime: "12:00" },
-  { id: "slot_14_15", label: "02:00 PM – 03:00 PM", startTime: "14:00", endTime: "15:00" },
-  { id: "slot_15_16", label: "03:00 PM – 04:00 PM", startTime: "15:00", endTime: "16:00" },
-  { id: "slot_16_17", label: "04:00 PM – 05:00 PM", startTime: "16:00", endTime: "17:00" },
-  { id: "slot_17_18", label: "05:00 PM – 06:00 PM", startTime: "17:00", endTime: "18:00" },
-  { id: "slot_18_19", label: "06:00 PM – 07:00 PM", startTime: "18:00", endTime: "19:00" },
-];
+export type { TimeSlotOption } from "./kycSlots";
 
 interface ScheduleKycAppointmentModalProps {
   open: boolean;
@@ -109,7 +94,8 @@ export const ScheduleKycAppointmentModal: React.FC<ScheduleKycAppointmentModalPr
 
       try {
         await axiosIns.post("/api/kyc/video/schedule-appointment", payload);
-      } catch (err: any) {
+      } catch (caught) {
+        const err = asApiError(caught);
         console.warn("Backend schedule API fallback to local state:", err);
       }
 
@@ -127,9 +113,10 @@ export const ScheduleKycAppointmentModal: React.FC<ScheduleKycAppointmentModalPr
 
       form.resetFields();
       onClose();
-    } catch (err: any) {
-      if (err?.errorFields) return;
-      message.error(err.message || "Failed to schedule appointment");
+    } catch (caught) {
+      // Form validation failures are already shown next to the fields.
+      if (caught && typeof caught === "object" && "errorFields" in caught) return;
+      message.error(errorText(caught, "Failed to schedule appointment"));
     } finally {
       setIsSubmitting(false);
     }

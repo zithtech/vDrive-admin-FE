@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, Input, Tooltip } from "antd";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Input, Tooltip, type GetRef } from "antd";
 import dayjs from "dayjs";
 import { Copy, KeyRound, Mail, Pencil, Phone, ShieldCheck, UserRound } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
@@ -142,6 +142,12 @@ const PasswordCard = ({ me }: { me: Me }) => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [resendIn, setResendIn] = useState(0);
+  const otpRef = useRef<GetRef<typeof Input.OTP>>(null);
+
+  // Refocus the code boxes after a check (they're disabled while it runs).
+  useEffect(() => {
+    if (mode === "code" && !loading && code === "") setTimeout(() => otpRef.current?.focus(), 0);
+  }, [mode, loading, code]);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -306,6 +312,7 @@ const PasswordCard = ({ me }: { me: Me }) => {
             Enter the code we sent to <span className="font-medium text-gray-900 dark:text-white">{maskEmail(me.email)}</span>. It expires in 15 minutes.
           </p>
           <Input.OTP
+            ref={otpRef}
             length={6}
             autoFocus
             value={code}

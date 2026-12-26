@@ -4,6 +4,7 @@ import { Calculator, RefreshCw, Save, Settings2 } from "lucide-react";
 import { rideWalletApi, type RideWalletConfig } from "../../api/rideWalletApi";
 import { messageApi } from "../../utilities/antdStaticHolder";
 import { useHasPermission } from "../../hooks/usePermission";
+import { asApiError } from "../../utils/apiError";
 
 const RideWalletSettingsPage: React.FC = () => {
   const canUpdate = useHasPermission("recharge", "update");
@@ -32,7 +33,8 @@ const RideWalletSettingsPage: React.FC = () => {
       setLoading(true);
       const data = await rideWalletApi.getConfig();
       if (data) setCfg(data);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       messageApi.error(err?.response?.data?.message || "Failed to load ride wallet config");
     } finally {
       setLoading(false);
@@ -73,7 +75,8 @@ const RideWalletSettingsPage: React.FC = () => {
       const updated = await rideWalletApi.updateConfig(cfg);
       setCfg(updated);
       messageApi.success("Ride wallet configuration saved to backend system_config");
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       messageApi.error(err?.response?.data?.message || "Failed to update config");
     } finally {
       setSaving(false);

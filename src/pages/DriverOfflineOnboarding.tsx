@@ -1,18 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Tooltip, message } from "antd";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, ClipboardCheck, FileText, MapPin, ShieldCheck, UserPlus, UserRound, Copy } from "lucide-react";
 
 import PersonalDetailsStep from "../components/DriverOfflineOnboarding/PersonalDetailsStep";
 import type { PersonalDetails } from "../components/DriverOfflineOnboarding/PersonalDetailsStep";
 import AddressStep from "../components/DriverOfflineOnboarding/AddressStep";
 import type { AddressDetails } from "../components/DriverOfflineOnboarding/AddressStep";
-import DocumentUploadStep, { DOCUMENT_CONFIGS } from "../components/DriverOfflineOnboarding/DocumentUploadStep";
+import DocumentUploadStep from "../components/DriverOfflineOnboarding/DocumentUploadStep";
+import { DOCUMENT_CONFIGS } from "../components/DriverOfflineOnboarding/documentConfigs";
 import type { DocumentItem } from "../components/DriverOfflineOnboarding/DocumentUploadStep";
 import ReviewStep from "../components/DriverOfflineOnboarding/ReviewStep";
 
 import { useAppDispatch } from "../store/hooks";
 import { createDriverOffline, type OfflineOnboardingPayload } from "../store/slices/driverSlice";
+import { outreachApi } from "../api/outreachApi";
+import { useHasPermission } from "../hooks/usePermission";
 
 const EMPTY_PERSONAL: PersonalDetails = {
   first_name: "",
@@ -61,6 +64,48 @@ const DriverOfflineOnboarding: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Opened from Driver outreach ("Onboard now"): fill the form from the lead, and link it back after.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canReadOutreach = useHasPermission("drivers_outreach", "read");
+  const canUpdateOutreach = useHasPermission("drivers_outreach", "update");
+  const leadParam = Number(searchParams.get("lead")) || null;
+  const [lead, setLead] = useState<{ id: number; name: string } | null>(null);
+  const [leadLinkMessage, setLeadLinkMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!leadParam || !canReadOutreach) return;
+    let cancelled = false;
+    outreachApi
+      .detail(leadParam)
+      .then(({ lead: l }) => {
+        if (cancelled) return;
+        const [first = "", ...rest] = (l.driver_name || "").trim().split(/\s+/);
+        setLead({ id: l.id, name: l.driver_name || `+91 ${l.phone}` });
+        setPersonalDetails((p) => ({
+          ...p,
+          first_name: p.first_name || first,
+          last_name: p.last_name || rest.join(" "),
+          phone_number: p.phone_number || (l.phone || "").slice(-10),
+          email: p.email || l.mail || "",
+          date_of_birth: p.date_of_birth || l.dob || "",
+        }));
+        setAddress((a) => ({
+          ...a,
+          street: a.street || [l.address, l.street, l.area].filter(Boolean).join(", "),
+          city: a.city || l.district || "",
+          state: a.state || l.state || "",
+          pincode: a.pincode || l.pincode || "",
+          country: l.country || a.country,
+        }));
+      })
+      .catch(() => {
+        if (!cancelled) message.warning("Could not load the outreach lead. Fill the details in by hand.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [leadParam, canReadOutreach]);
+
   const isDirty =
     !isSuccess &&
     (Object.entries(personalDetails).some(([k, v]) => k !== "language" && v) ||
@@ -88,6 +133,9 @@ const DriverOfflineOnboarding: React.FC = () => {
     setCreatedDriverId(null);
     setCurrentStep(0);
     setIsSuccess(false);
+    setLead(null);
+    setLeadLinkMessage(null);
+    if (leadParam) setSearchParams({}, { replace: true });
   };
 
   // Validation
@@ -197,6 +245,12 @@ const DriverOfflineOnboarding: React.FC = () => {
         message.success("Driver onboarded successfully!");
         setCreatedDriverId(resultAction.payload.t2driver || resultAction.payload.id);
         setIsSuccess(true);
+        if (lead && canUpdateOutreach) {
+          outreachApi
+            .refresh(lead.id)
+            .then((r) => setLeadLinkMessage(r.message))
+            .catch(() => setLeadLinkMessage("The driver was created, but the outreach lead could not be updated. Use “Check signup” on the lead."));
+        }
       } else {
         message.error(resultAction.payload as string || "Failed to onboard driver");
       }
@@ -233,13 +287,24 @@ const DriverOfflineOnboarding: React.FC = () => {
               {createdDriverId} <Copy size={13} className="text-gray-400" />
             </button>
           )}
+          {lead && leadLinkMessage && (
+            <p className="m-0 mt-4 rounded-lg bg-gray-50 px-3 py-2 text-[12.5px] text-gray-700 dark:bg-white/5 dark:text-gray-200" role="status">
+              Outreach lead {lead.name}: {leadLinkMessage}
+            </p>
+          )}
           <div className="mt-6 grid grid-cols-2 gap-2">
             <Button onClick={resetAll} icon={<UserPlus size={15} />}>
               Register another
             </Button>
-            <Button type="primary" onClick={() => navigate("/drivers")}>
-              Go to drivers
-            </Button>
+            {lead ? (
+              <Button type="primary" onClick={() => navigate(`/driver-reconciliation?lead=${lead.id}`)}>
+                Back to the lead
+              </Button>
+            ) : (
+              <Button type="primary" onClick={() => navigate("/drivers")}>
+                Go to drivers
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -306,6 +371,13 @@ const DriverOfflineOnboarding: React.FC = () => {
             Step {currentStep + 1} of {steps.length}
           </span>
         </div>
+
+        {lead && (
+          <div className="mx-4 md:mx-6 mb-2 rounded-lg bg-brand-50 px-3 py-2 text-[12.5px] text-brand-800 dark:bg-brand-500/10 dark:text-brand-200" role="status">
+            Onboarding outreach lead <b>{lead.name}</b>. The details below came from the lead, so check them.{" "}
+            <Link to={`/driver-reconciliation?lead=${lead.id}`}>Open the lead</Link>
+          </div>
+        )}
 
         <nav aria-label="Onboarding steps" className="px-4 md:px-6 pb-3 overflow-x-auto no-scrollbar">
           <ol className="m-0 p-0 list-none flex items-center gap-2 min-w-max">

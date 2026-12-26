@@ -16,6 +16,7 @@ import { PageHeader, SearchInput, EmptyState } from "../components/ui";
 import { isVideoKycQueueDriver } from "../utils/kycWaitTime";
 import { isOnboardingCompleted, isDrivingTestStageDriver } from "../utils/driverOnboarding";
 import { ONBOARDING_STEPS, formatStatusLabel } from "../utils/driverStatus";
+import { asApiError } from "../utils/apiError";
 
 export interface Filters {
   search: string;
@@ -205,7 +206,8 @@ const DriverApplications = () => {
 
       setVideoKycSession(sessionPayload);
       setVideoKycOpen(true);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       message.error(err?.response?.data?.message || err.message || "Failed to initiate Video KYC session");
     } finally {
       setKycLoadingDriverId(null);

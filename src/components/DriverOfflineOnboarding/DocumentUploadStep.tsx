@@ -1,9 +1,11 @@
 import React, { useState, useCallback, useRef } from "react";
 import { Input, message } from "antd";
-import { Camera, CarFront, CheckCircle2, CreditCard, IdCard, ImagePlus, Loader2, RefreshCw, Trash2, Fingerprint } from "lucide-react";
+import { CheckCircle2, ImagePlus, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import axiosIns from "../../api/axios";
 import { Badge } from "../ui";
 import { StepHeading } from "./FormBits";
+import { asApiError } from "../../utils/apiError";
+import { DOCUMENT_CONFIGS, type DocumentConfig } from "./documentConfigs";
 
 export interface DocumentItem {
   document_type: string;
@@ -24,63 +26,6 @@ interface Props {
   errors: Record<string, string>;
 }
 
-interface DocumentConfig {
-  type: string;
-  label: string;
-  hasFrontBack: boolean;
-  icon: React.ReactNode;
-  numberLabel?: string;
-  numberPlaceholder?: string;
-  hint: string;
-  optional?: boolean;
-}
-
-const DOCUMENT_CONFIGS: DocumentConfig[] = [
-  {
-    type: "aadhaar_card",
-    label: "Aadhaar card",
-    hasFrontBack: true,
-    icon: <Fingerprint size={16} />,
-    numberLabel: "Aadhaar number",
-    numberPlaceholder: "1234 5678 9012",
-    hint: "Both sides, all four corners visible",
-  },
-  {
-    type: "pan_card",
-    label: "PAN card",
-    hasFrontBack: false,
-    icon: <CreditCard size={16} />,
-    numberLabel: "PAN",
-    numberPlaceholder: "ABCDE1234F",
-    hint: "Front side only",
-  },
-  {
-    type: "driving_license",
-    label: "Driving licence",
-    hasFrontBack: true,
-    icon: <IdCard size={16} />,
-    numberLabel: "Licence number",
-    numberPlaceholder: "TN01 20200012345",
-    hint: "Both sides; check the validity date",
-  },
-  {
-    type: "profile_selfie",
-    label: "Profile photo",
-    hasFrontBack: false,
-    icon: <Camera size={16} />,
-    hint: "Clear face, plain background, no sunglasses",
-  },
-  {
-    type: "rc_document",
-    label: "Vehicle RC",
-    hasFrontBack: false,
-    icon: <CarFront size={16} />,
-    numberLabel: "Registration number",
-    numberPlaceholder: "TN 01 AB 1234",
-    hint: "Only if the driver brings their own vehicle",
-    optional: true,
-  },
-];
 
 /** One image slot: empty drop zone, uploading, or preview with visible Replace / Remove. */
 const UploadSlot: React.FC<{
@@ -241,7 +186,8 @@ const DocumentUploadStep: React.FC<Props> = ({
         if (!uploadRes.ok) {
           throw new Error(`Upload failed with status: ${uploadRes.status} ${uploadRes.statusText}`);
         }
-      } catch (err: any) {
+      } catch (caught) {
+        const err = asApiError(caught);
         console.error("Fetch failed, possibly due to CORS or network issue. URL:", uploadUrl, "Error:", err);
         throw new Error(err.message === "Failed to fetch" ? "Network error or CORS issue. Please check S3 bucket CORS configuration." : err.message);
       }
@@ -294,7 +240,8 @@ const DocumentUploadStep: React.FC<Props> = ({
 
         onChange(updatedDocs);
         message.success(`${side ? side[0].toUpperCase() + side.slice(1) : "Image"} uploaded`);
-      } catch (err: any) {
+      } catch (caught) {
+        const err = asApiError(caught);
         console.error("Upload error:", err);
         message.error(`Upload failed: ${err.message || "Unknown error"}`);
       } finally {
@@ -463,6 +410,5 @@ const DocumentUploadStep: React.FC<Props> = ({
   );
 };
 
-export { DOCUMENT_CONFIGS };
-export type { DocumentConfig };
+export type { DocumentConfig } from "./documentConfigs";
 export default DocumentUploadStep;

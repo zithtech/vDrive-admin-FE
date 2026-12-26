@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 // ─── Trip Transaction (replaces TripHistoryItem + old trip_changes) ───────────
 export interface TripTransaction {
@@ -116,7 +117,8 @@ export const fetchTrips = createAsyncThunk("trips/fetchTrips", async (_, { rejec
   try {
     const response = await axiosIns.get("/api/trips");
     return response.data.data;
-  } catch (err: any) {
+  } catch (caught) {
+    const err = asApiError(caught);
     return rejectWithValue(err.response?.data?.data || "Something went wrong");
   }
 });

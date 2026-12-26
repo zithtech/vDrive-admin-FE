@@ -24,10 +24,8 @@ import {
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import type { Driver } from "../../store/slices/driverSlice";
-import ScheduleKycAppointmentModal, {
-  type TimeSlotOption,
-  DEFAULT_TIME_SLOTS,
-} from "./ScheduleKycAppointmentModal";
+import ScheduleKycAppointmentModal from "./ScheduleKycAppointmentModal";
+import { DEFAULT_TIME_SLOTS, type TimeSlotOption } from "./kycSlots";
 import AdminAvailabilityManager from "./AdminAvailabilityManager";
 import VideoKycCallHistorySection from "./VideoKycCallHistorySection";
 import { getMediaUrl } from "../DriverDetails/DriverDetails";

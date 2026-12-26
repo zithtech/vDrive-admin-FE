@@ -48,6 +48,7 @@ import { Badge as UiBadge, type Tone } from "../ui";
 import { DRIVER_STATUS_TONE, formatStatusLabel } from "../../utils/driverStatus";
 import { useHasPermission } from "../../hooks/usePermission";
 import { initialsOf } from "../../utils/initials";
+import { asApiError, errorText } from "../../utils/apiError";
 
 interface DriverApprovalModalProps {
   driver: Driver | null;
@@ -339,7 +340,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
         })),
       });
       setVideoKycOpen(true);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       message.error(err?.response?.data?.message || err.message || "Failed to initiate Video KYC session");
     } finally {
       setKycLoading(false);
@@ -352,8 +354,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
     try {
       const result = await dispatch(fetchDocumentHistory(docId)).unwrap();
       setDocumentHistory(result);
-    } catch (err: any) {
-      message.error(err || "Failed to fetch history");
+    } catch (caught) {
+      message.error(errorText(caught, "Failed to fetch history"));
     } finally {
       setHistoryLoading(false);
     }
@@ -373,8 +375,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
       }
       dispatch(fetchDrivers());
       onClose();
-    } catch (error: any) {
-      message.error(error || "Failed to approve documents");
+    } catch (caught) {
+      message.error(errorText(caught, "Failed to approve documents"));
     } finally {
       setLoading(false);
     }
@@ -388,8 +390,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
       message.success(`Driver ${driver.full_name} completed all stages and moved to Drivers!`);
       dispatch(fetchDrivers());
       onClose();
-    } catch (error: any) {
-      message.error(error || "Failed to activate driver");
+    } catch (caught) {
+      message.error(errorText(caught, "Failed to activate driver"));
     } finally {
       setLoading(false);
     }
@@ -409,8 +411,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
       message.success(`Driver ${driver.full_name} application rejected.`);
       dispatch(fetchDrivers());
       onClose();
-    } catch (error: any) {
-      message.error(error || "Failed to reject driver");
+    } catch (caught) {
+      message.error(errorText(caught, "Failed to reject driver"));
     } finally {
       setLoading(false);
     }
@@ -452,8 +454,8 @@ const DriverApprovalModal: React.FC<DriverApprovalModalProps> = ({ driver: drive
       setIsRejectingDoc(false);
       setDocRejectReason("");
       goToNextPending(docId);
-    } catch (error: any) {
-      message.error(error || "Failed to verify document");
+    } catch (caught) {
+      message.error(errorText(caught, "Failed to verify document"));
     } finally {
       setLoading(false);
     }

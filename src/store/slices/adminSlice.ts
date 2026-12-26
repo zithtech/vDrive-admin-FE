@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface AdminUser {
   id: string;
@@ -35,7 +36,8 @@ export const fetchAdminUsers = createAsyncThunk(
     try {
       const response = await axiosIns.get("/api/admin-users");
       return response.data.data as AdminUser[];
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch admin users");
     }
   },
@@ -57,7 +59,8 @@ export const createAdminUser = createAsyncThunk(
     try {
       const response = await axiosIns.post("/api/admin-users", data);
       return response.data.data as AdminUser;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to create admin user");
     }
   },
@@ -84,7 +87,8 @@ export const updateAdminUser = createAsyncThunk(
     try {
       const response = await axiosIns.put(`/api/admin-users/${id}`, data);
       return response.data.data as AdminUser;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update admin user");
     }
   },
@@ -97,7 +101,8 @@ export const setAdminPassword = createAsyncThunk(
     try {
       await axiosIns.put(`/api/admin-users/${id}/password`, { password });
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update password");
     }
   },
@@ -109,7 +114,8 @@ export const deleteAdminUser = createAsyncThunk(
     try {
       await axiosIns.delete(`/api/admin-users/${id}`);
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete admin user");
     }
   },

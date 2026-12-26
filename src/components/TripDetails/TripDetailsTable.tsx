@@ -1,21 +1,23 @@
 import React from "react";
 import { Avatar, Button, Dropdown, Table, Tooltip, type TableColumnsType } from "antd";
-import { ArrowDown, BellRing, Copy, IndianRupee, MoreHorizontal, Phone, Route, UserPlus, XCircle } from "lucide-react";
-import type { TripDetailsType } from "../../store/slices/tripSlice";
+import { AlertTriangle, ArrowDown, BellRing, CheckCircle2, Copy, IndianRupee, MoreHorizontal, Phone, Route, UserPlus, XCircle } from "lucide-react";
+import type { TripListItem } from "../../api/tripsApi";
 import { messageApi } from "../../utilities/antdStaticHolder";
 import { initialsOf } from "../../utils/initials";
 import { Badge, EmptyState } from "../ui";
-import type { TripAction } from "./TripActionsModal";
-import { PAYMENT_TONE, hasDriver, isClosed, km, minutes, money, rideTypeLabel, shortDateTime, statusMeta, titleCase } from "./tripUtils";
+import { ACTION_KEY, type TripAction } from "./tripUtils";
+import { hasDriver, isClosed, isStarted, issueMeta, km, minutes, money, paymentStateMeta, rideTypeLabel, shortDateTime, statusMeta, titleCase } from "./tripUtils";
 
 interface Props {
-  data: TripDetailsType[];
+  data: TripListItem[];
   loading?: boolean;
+  /** False until the first page arrives, so "No trips" doesn't flash while loading. */
+  ready: boolean;
   canUpdate: boolean;
   hasFilters: boolean;
   onClearFilters: () => void;
-  onOpen: (trip: TripDetailsType) => void;
-  onAction: (action: TripAction, trip: TripDetailsType) => void;
+  onOpen: (trip: TripListItem) => void;
+  onAction: (action: TripAction, trip: TripListItem) => void;
 }
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
@@ -50,8 +52,8 @@ const Person = ({ name, phone, tone }: { name: string; phone?: string | null; to
   </div>
 );
 
-const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilters, onClearFilters, onOpen, onAction }) => {
-  const columns: TableColumnsType<TripDetailsType> = [
+const TripDetailsTable: React.FC<Props> = ({ data, loading, ready, canUpdate, hasFilters, onClearFilters, onOpen, onAction }) => {
+  const columns: TableColumnsType<TripListItem> = [
     {
       title: "Trip",
       key: "trip",
@@ -85,24 +87,26 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
     {
       title: "Rider",
       key: "rider",
-      width: 190,
+      width: 180,
       render: (_, r) => <Person name={r.user_name || "Unknown rider"} phone={r.user_phone} tone="gray" />,
     },
     {
       title: "Driver",
       key: "driver",
-      width: 200,
+      width: 190,
       render: (_, r) =>
         hasDriver(r) ? (
           <Person name={r.driver_name as string} phone={r.driver_phone} tone="brand" />
         ) : isClosed(r) ? (
           <span className="text-[12.5px] text-gray-400">No driver</span>
+        ) : String(r.trip_status).toUpperCase() !== "REQUESTED" ? (
+          <span className="text-[12.5px] text-gray-400">Driver details missing</span>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col items-start gap-1.5">
             <Badge tone="amber" dot>
               Needs driver
             </Badge>
-            {canUpdate && (
+            {canUpdate && r.actions?.assign?.ok !== false && (
               <Button
                 size="small"
                 type="primary"
@@ -122,7 +126,7 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
     {
       title: "Route",
       key: "route",
-      width: 300,
+      width: 240,
       render: (_, r) => (
         <div className="min-w-0">
           <div className="flex gap-2 min-w-0">
@@ -158,16 +162,37 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
     {
       title: "Status",
       key: "status",
-      width: 150,
+      width: 170,
       render: (_, r) => {
         const m = statusMeta(r.trip_status);
         return (
           <div>
-            <Badge tone={m.tone} dot>
-              {m.label}
-            </Badge>
+            <Tooltip title={m.hint || undefined}>
+              <span>
+                <Badge tone={m.tone} dot>
+                  {m.label}
+                </Badge>
+              </span>
+            </Tooltip>
             {r.cancel_by && isClosed(r) && String(r.trip_status).toUpperCase() !== "COMPLETED" && (
               <p className="m-0 mt-1 text-[11.5px] text-gray-400">By {r.cancel_by === "USER" ? "rider" : titleCase(r.cancel_by).toLowerCase()}</p>
+            )}
+            {r.issues?.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {r.issues.map((i) => {
+                  const im = issueMeta(i.code);
+                  return (
+                    <Tooltip key={i.code} title={im.label}>
+                      <span>
+                        <Badge tone={im.tone}>
+                          <AlertTriangle size={10} aria-hidden />
+                          {im.short}
+                        </Badge>
+                      </span>
+                    </Tooltip>
+                  );
+                })}
+              </div>
             )}
           </div>
         );
@@ -178,15 +203,21 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
       key: "fare",
       width: 130,
       align: "right",
-      render: (_, r) => (
-        <div className="text-right">
-          <p className="m-0 text-[13px] font-semibold tabular-nums text-gray-900 dark:text-gray-50">{money(r.total_fare)}</p>
-          <div className="mt-1 flex justify-end items-center gap-1">
-            <span className="text-[11px] text-gray-400">{titleCase(r.payment_method)}</span>
-            {r.payment_status && <Badge tone={PAYMENT_TONE[r.payment_status] ?? "gray"}>{titleCase(r.payment_status)}</Badge>}
+      render: (_, r) => {
+        const pm = paymentStateMeta(r.payment_state);
+        return (
+          <div className="text-right">
+            <p className="m-0 text-[13px] font-semibold tabular-nums text-gray-900 dark:text-gray-50">{money(r.fare ?? r.total_fare)}</p>
+            <div className="mt-1 flex justify-end">
+              <Tooltip title={pm.hint}>
+                <span>
+                  <Badge tone={pm.tone}>{pm.label}</Badge>
+                </span>
+              </Tooltip>
+            </div>
           </div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: <span className="sr-only">Actions</span>,
@@ -197,6 +228,25 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
       render: (_, r) => {
         const closed = isClosed(r);
         if (!canUpdate || closed) return null;
+        // Each item follows what the server says this trip allows now; a disabled one says why.
+        const item = (key: TripAction, icon: React.ReactNode, label: string, danger?: boolean) => {
+          const state = r.actions?.[ACTION_KEY[key]];
+          const off = state?.ok === false;
+          return {
+            key,
+            icon,
+            danger: danger && !off,
+            disabled: off,
+            label: off ? (
+              <Tooltip title={state?.why} placement="left">
+                <span>{label}</span>
+              </Tooltip>
+            ) : (
+              label
+            ),
+          };
+        };
+        const started = isStarted(r);
         return (
           <Dropdown
             trigger={["click"]}
@@ -207,11 +257,12 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
                 onAction(key as TripAction, r);
               },
               items: [
-                { key: "ASSIGN_DRIVER", icon: <UserPlus size={14} />, label: hasDriver(r) ? "Reassign driver" : "Assign driver" },
-                { key: "TRIGGER_DRIVER", icon: <BellRing size={14} />, label: "Notify nearby drivers" },
-                { key: "ADJUST_FARE", icon: <IndianRupee size={14} />, label: "Change fare" },
-                { type: "divider" },
-                { key: "CANCEL_TRIP", icon: <XCircle size={14} />, label: "Cancel trip", danger: true },
+                item("ASSIGN_DRIVER", <UserPlus size={14} />, hasDriver(r) ? "Move to another driver" : "Assign driver"),
+                item("TRIGGER_DRIVER", <BellRing size={14} />, "Notify nearby drivers"),
+                item("ADJUST_FARE", <IndianRupee size={14} />, "Change fare"),
+                ...(started ? [item("COMPLETE_TRIP", <CheckCircle2 size={14} />, "Mark completed")] : []),
+                { type: "divider" as const },
+                item("CANCEL_TRIP", <XCircle size={14} />, started ? "Stop trip" : "Cancel trip", true),
               ],
             }}
           >
@@ -231,7 +282,7 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
       pagination={false}
       tableLayout="fixed"
       className="vd-table"
-      scroll={{ x: 1210, y: "calc(100vh - 430px)" }}
+      scroll={{ x: 1144, y: "calc(100vh - 470px)" }}
       onRow={(r) => ({
         onClick: () => onOpen(r),
         onKeyDown: (e) => {
@@ -241,7 +292,9 @@ const TripDetailsTable: React.FC<Props> = ({ data, loading, canUpdate, hasFilter
         className: "cursor-pointer",
       })}
       locale={{
-        emptyText: hasFilters ? (
+        emptyText: !ready ? (
+          <span />
+        ) : hasFilters ? (
           <EmptyState
             icon={<ArrowDown size={20} />}
             title="No trips match"

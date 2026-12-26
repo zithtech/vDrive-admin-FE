@@ -28,6 +28,7 @@ import {
   UserRound,
   Wallet,
   X,
+  ShieldCheck,
 } from "lucide-react";
 import type { Driver } from "../../store/slices/driverSlice";
 import { updateDriverStatus, verifyDriverAccount } from "../../store/slices/driverSlice";
@@ -41,6 +42,7 @@ import { DRIVER_STATUS_TONE, formatStatusLabel, isDriverOnline } from "../../uti
 import { getMediaUrl } from "../../utils/mediaUrl";
 import { capitalize } from "../../utilities/capitalize";
 import CallHistory from "../Calls/CallHistory";
+import RecordActivity from "../Activity/RecordActivity";
 import DriverHistoryPanel from "../DriverDetails/DriverHistoryPanel";
 import { ForceOfflineModal, StatusChangeModal, type StatusAction } from "../Drivers/StatusChangeModal";
 import { Badge } from "../ui";
@@ -77,6 +79,7 @@ const DriverProfileView = ({ driver, variant, tab, onTabChange, onClose, onExpan
   const navigate = useNavigate();
   const canUpdate = useHasPermission("drivers", "update");
   const canSeeCalls = useHasPermission("support_tickets", "read");
+  const canSeeActivity = useHasPermission("audit", "read");
   const wallet = useDriverRideWallet(driver);
   const [statusAction, setStatusAction] = useState<StatusAction | null>(null);
   const [offlineOpen, setOfflineOpen] = useState(false);
@@ -220,6 +223,9 @@ const DriverProfileView = ({ driver, variant, tab, onTabChange, onClose, onExpan
       icon: <History size={15} />,
       content: () => <DriverHistoryPanel key={id} driverId={id} />,
     },
+    ...(page && canSeeActivity
+      ? [{ key: "activity" as const, label: "Admin activity", icon: <ShieldCheck size={15} />, content: () => <RecordActivity key={id} entityType="driver" entityId={id} noun="driver" /> }]
+      : []),
   ];
   const current = tabs.find((t) => t.key === tab) || tabs[0];
 

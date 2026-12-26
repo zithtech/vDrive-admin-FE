@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, type InputRef } from "antd";
+import { Button, Input, type GetRef, type InputRef } from "antd";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Check, CheckCircle2, KeyRound, Mail, ShieldCheck } from "lucide-react";
 import logoLight from "../assets/logo-light.png";
@@ -43,6 +43,11 @@ const ResetPassword = () => {
   }, [resendIn]);
 
   const passwordRef = useRef<InputRef>(null);
+  const otpRef = useRef<GetRef<typeof Input.OTP>>(null);
+  // The boxes are disabled while a code is checked, which drops focus: put it back so a retry can be typed.
+  useEffect(() => {
+    if (step === "code" && !loading && !codeDead && code === "") setTimeout(() => otpRef.current?.focus(), 0);
+  }, [step, loading, codeDead, code]);
   useEffect(() => {
     if (step === "password") setTimeout(() => passwordRef.current?.focus(), 50);
   }, [step]);
@@ -213,6 +218,7 @@ const ResetPassword = () => {
               </label>
               <div className="flex justify-center">
                 <Input.OTP
+                  ref={otpRef}
                   length={6}
                   size="large"
                   autoFocus

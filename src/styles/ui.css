@@ -96,6 +96,12 @@ html.dark .vd-toolbar .ant-picker {
 .vd-table .ant-table-tbody > tr.ant-table-row {
   cursor: pointer;
 }
+/* antd's hidden row that measures column widths: the cell padding above made it a blank strip. */
+.vd-table .ant-table-tbody > tr.ant-table-measure-row > td {
+  padding: 0 !important;
+  border: 0 !important;
+  height: 0 !important;
+}
 .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
   background: #f8f9fc !important;
 }

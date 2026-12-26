@@ -1,8 +1,9 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Ant Design styles */
-@import "antd/dist/reset.css";
+/* Ant Design's reset goes in Tailwind's base layer: unlayered, its `button, a { color: inherit;
+   font-size: inherit }` beat every Tailwind text class on plain buttons and links. */
+@import "antd/dist/reset.css" layer(base);
 @import "./styles/ui.css";
 
 body {
@@ -191,58 +192,42 @@ p {
   /* W3C, IE 10+/ Edge, Firefox 16+, Chrome 26+, Opera 12+, Safari 7+ */
 }
 
-/* Custom scrollbar styling */
+/* Native controls and scrollbars follow the theme (otherwise they stay light in dark mode). */
+html {
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+/* Thin scrollbar on a transparent track, in both themes. */
 .custom-scrollbar {
   scrollbar-width: thin;
-  /* Firefox */
-  scrollbar-color: #888 #f1f1f1;
-  /* Firefox */
+  scrollbar-color: #d1d5db transparent;
 }
-
-.custom-scrollbar::-webkit-scrollbar {
-  width: 8px;
-  /* Width of scrollbar */
-  height: 8px;
-  /* Height for horizontal scrollbar */
+html.dark .custom-scrollbar {
+  scrollbar-color: #334155 transparent;
 }
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  /* Track color */
-  border-radius: 10px;
-  /* Rounded corners */
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #888;
-  /* Thumb color */
-  border-radius: 10px;
-  /* Rounded corners */
-  transition: background 0.3s ease;
-  /* Smooth transition */
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #555;
-  /* Darker on hover */
-}
-
-/* Custom Scrollbar for Timeline */
+/* Safari (no scrollbar-color) */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
-
 .custom-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
-
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background-color: #d9d9d9;
+  background-color: #d1d5db;
   border-radius: 10px;
 }
-
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: #bfbfbf;
+  background-color: #9ca3af;
+}
+html.dark .custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #334155;
+}
+html.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: #475569;
 }
 
 /* Selected menu item styles removed to use App.tsx tokens */
@@ -512,23 +497,25 @@ input:-webkit-autofill:active {
   box-shadow: none !important;
 }
 
-/* Ant Segmented Dark Mode Overrides */
+/* Ant Segmented, dark: the picked option is the raised (lighter) one, like in light mode. */
 .dark .ant-segmented {
-  background-color: #1e293b !important;
+  background-color: #0b1120 !important;
+  box-shadow: inset 0 0 0 1px #1f2937;
 }
 
 .dark .ant-segmented-item {
-  color: #cbd5e1 !important;
+  color: #9ca3af !important;
 }
 
-.dark .ant-segmented-item:hover,
-.dark .ant-segmented-item-active {
-  background-color: #334155 !important;
+.dark .ant-segmented-item:hover:not(.ant-segmented-item-selected) {
+  color: #e5e7eb !important;
+  background-color: rgba(255, 255, 255, 0.04) !important;
 }
 
-.dark .ant-segmented-item-selected {
-  background-color: #0f172a !important;
-  color: #f8fafc !important;
+.dark .ant-segmented-item-selected,
+.dark .ant-segmented-thumb {
+  background-color: #273244 !important;
+  color: #f9fafb !important;
 }
 
 /* Global Table Header Override to match Driver Table */

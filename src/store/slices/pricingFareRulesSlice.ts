@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import axios from "axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface DriverRateCard {
   id?: string;
@@ -186,7 +187,8 @@ export const fetchPricingFareRuleById = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/pricing-fare-rules/${id}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch pricing fare rule");
     }
   },
@@ -199,7 +201,8 @@ export const createPricingRuleWithSlots = createAsyncThunk(
     try {
       const response = await axiosIns.post("/api/pricing-fare-rules/with-slots", data);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to create pricing fare rule with slots",
       );
@@ -217,7 +220,8 @@ export const updatePricingRuleWithSlots = createAsyncThunk(
     try {
       const response = await axiosIns.put(`/api/pricing-fare-rules/with-slots/${id}`, data);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(
         error.response?.data?.message || "Failed to update pricing fare rule with slots",
       );
