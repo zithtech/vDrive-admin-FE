@@ -1,7 +1,8 @@
 import { Component } from "react";
-import type { ReactNode } from "react";
+import type { ErrorInfo, ReactNode } from "react";
 import { Button, Result } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
+import { reportError } from "../monitoring";
 
 interface Props {
   children: ReactNode;
@@ -24,8 +25,9 @@ class ErrorBoundary extends Component<Props, State> {
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: any) {
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("Error caught by boundary:", error, errorInfo);
+    reportError(error, { componentStack: errorInfo.componentStack, page: window.location.pathname });
   }
 
   handleReset = () => {

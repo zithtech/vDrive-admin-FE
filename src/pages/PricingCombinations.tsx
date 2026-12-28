@@ -36,6 +36,7 @@ import {
   updatePricingCombination,
   deletePricingCombination,
 } from "../store/slices/pricingCombinationSlice";
+import { errorText } from "../utils/apiError";
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
@@ -131,8 +132,8 @@ const PricingCombinations: React.FC = () => {
       try {
         await dispatch(deletePricingCombination(record.id)).unwrap();
         message.success("Row deleted successfully!");
-      } catch (err: any) {
-        message.error(err || "Failed to delete row");
+      } catch (caught) {
+        message.error(errorText(caught, "Failed to delete row"));
       }
     } else {
       setMatrix(matrix.filter((item) => item.key !== record.key));
@@ -189,9 +190,9 @@ const PricingCombinations: React.FC = () => {
       }
       setIsEditModalVisible(false);
       setEditingRow(null);
-    } catch (error: any) {
-      console.error("Save failed:", error);
-      message.error(error || "Failed to save changes");
+    } catch (caught) {
+      console.error("Save failed:", caught);
+      message.error(errorText(caught, "Failed to save changes"));
     }
   };
 
@@ -252,8 +253,8 @@ const PricingCombinations: React.FC = () => {
 
       setMatrix([]); // Clear local matrix after saving
       message.success({ content: "Pricing matrix saved successfully!", key: "save", duration: 2 });
-    } catch (err: any) {
-      message.error({ content: err || "Failed to save matrix", key: "save" });
+    } catch (caught) {
+      message.error({ content: errorText(caught, "Failed to save matrix"), key: "save" });
     }
   };
 

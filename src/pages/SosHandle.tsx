@@ -1,36 +1,226 @@
-import React, { useState, useEffect } from 'react';
-import { useAppSelector } from '../store/hooks';
-import SosHeader from '../components/SosHandle/SosHeader';
-import SosActionForm from '../components/SosHandle/SosActionForm';
-import SosMap from '../components/SosHandle/SosMap';
-import DetailsCard from '../components/SosHandle/DetailsCard';
-import { PhoneOutlined, MailOutlined, CarOutlined, CalendarOutlined, EnvironmentOutlined, HistoryOutlined, UserOutlined } from '@ant-design/icons';
-import { Button } from 'antd';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { useSocket } from '../hooks/useSocket';
+import React, { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { App as AntdApp, Avatar, Button, Checkbox, Tooltip } from "antd";
+import {
+  CarFront,
+  CheckCircle2,
+  Clock,
+  Hand,
+  Copy,
+  History,
+  MapPin,
+  Phone,
+  PhoneCall,
+  ShieldCheck,
+  Siren,
+  UserRound,
+  Users,
+} from "lucide-react";
+import { useAppDispatch, useAppSelector } from "../store/hooks";
+import { resolveSosAlert, setSosLogs, updateSosHandling, type SosAlert, type SosHandling } from "../store/slices/sosSlice";
+import { useSocket } from "../hooks/useSocket";
+import { useHasPermission } from "../hooks/usePermission";
+import * as sosApi from "../api/sosApi";
+import axiosIns from "../api/axios";
+import SosMap from "../components/SosHandle/SosMap";
+import SosActivity from "../components/SosHandle/SosActivity";
+import SosResolveModal from "../components/SosHandle/SosResolveModal";
+import { Badge, EmptyState, PageHeader, SectionCard } from "../components/ui";
+import { initialsOf } from "../utils/initials";
+import { messageApi } from "../utilities/antdStaticHolder";
 
-const formatRideType = (type?: string) => {
-  if (!type) return 'N/A';
-  return type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+/* ───────────── helpers ───────────── */
+
+const titleCase = (v?: string) => (v ? v.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : "");
+const present = (v?: string | null) => (v && v !== "N/A" ? v : undefined);
+type NameParts = { full_name?: string; first_name?: string; last_name?: string };
+type RawContact = { name?: string; phone?: string; number?: string; relationship?: string; relation_type?: string };
+const fullName = (p?: NameParts) => p?.full_name || (p?.first_name ? `${p.first_name} ${p.last_name || ""}`.trim() : undefined);
+
+/** "4:05" under an hour, then "1 h 12 min". */
+const elapsed = (from: string, now: number) => {
+  const s = Math.max(0, Math.floor((now - new Date(from).getTime()) / 1000));
+  if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const h = Math.floor(s / 3600);
+  return `${h} h ${Math.floor((s % 3600) / 60)} min`;
+};
+const minutesAgo = (from: string, now: number) => {
+  const m = Math.floor((now - new Date(from).getTime()) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+};
+const clock = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "—");
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
+
+interface Person {
+  role: "driver" | "rider";
+  name?: string;
+  code?: string;
+  linkId?: string;
+  phone?: string;
+  altPhone?: string;
+  email?: string;
+  photo?: string;
+  raisedSos: boolean;
+}
+interface Contact {
+  name?: string;
+  phone?: string;
+  relationship?: string;
+}
+
+/** Normalise the enriched alert payload into the two people involved + contacts. */
+const describe = (a: SosAlert) => {
+  const raisedByDriver = a.user_type?.toLowerCase() === "driver";
+  const u = a.user_info;
+  const trip = a.trip_details;
+
+  const raiser: Person = {
+    role: raisedByDriver ? "driver" : "rider",
+    name: a.name || a.driver_name || u?.full_name,
+    code: u?.t2driver,
+    linkId: u?.t2driver || a.user_id,
+    phone: present(a.phone) || u?.phone_number,
+    altPhone: present(a.alt_phone) || u?.alternate_contact,
+    email: u?.email,
+    photo: a.profile_pic || u?.profile_pic_url || u?.profile_url,
+    raisedSos: true,
+  };
+  const otherSrc = raisedByDriver ? trip?.user_details : trip?.driver_details;
+  const other: Person | null = otherSrc
+    ? {
+        role: raisedByDriver ? "rider" : "driver",
+        name: fullName(otherSrc),
+        linkId: otherSrc.id,
+        phone: otherSrc.phone_number,
+        email: otherSrc.email,
+        photo: otherSrc.profile_pic_url || otherSrc.profile_url,
+        raisedSos: false,
+      }
+    : null;
+
+  // Trusted contacts: SOS table + the person's own saved contacts, de-duplicated by phone.
+  const contacts: Contact[] = (a.trusted_contacts || []).map((c) => ({ name: c.name, phone: c.phone, relationship: c.relationship }));
+  const extra = raisedByDriver
+    ? ((u?.trusted_contact ? (Array.isArray(u.trusted_contact) ? u.trusted_contact : [u.trusted_contact]) : []) as RawContact[]).map((c) => ({
+        name: c.name,
+        phone: c.number,
+        relationship: c.relation_type,
+      }))
+    : ((u?.emergency_contacts || []) as RawContact[]).map((c) => ({ name: c.name, phone: c.phone, relationship: c.relationship }));
+  extra.forEach((c: Contact) => {
+    if (c.phone && !contacts.some((x) => x.phone === c.phone)) contacts.push(c);
+  });
+
+  return { raiser, other, contacts, trip };
 };
 
-const SosHandle: React.FC = () => {
-  const { activeAlerts } = useAppSelector((state) => state.sos);
-  const location = useLocation();
-  const [selectedSosId, setSelectedSosId] = useState<string | null>(location.state?.selectedSosId || null);
+const roleLabel = (r: Person["role"]) => (r === "driver" ? "Driver" : "Rider");
 
-  const { socket } = useSocket();
+/* ───────────── small pieces ───────────── */
 
-  // Auto-select first if none selected, or if current is resolved
-  useEffect(() => {
-    if (!selectedSosId && activeAlerts.length > 0) {
-      setSelectedSosId(activeAlerts[0].sos_id);
-    } else if (selectedSosId && !activeAlerts.find(a => a.sos_id === selectedSosId)) {
-      setSelectedSosId(activeAlerts.length > 0 ? activeAlerts[0].sos_id : null);
+const CallButton = ({ phone, label, primary }: { phone?: string; label: string; primary?: boolean }) =>
+  phone ? (
+    <Button type={primary ? "primary" : "default"} icon={<PhoneCall size={14} />} href={`tel:${phone}`}>
+      {label}
+    </Button>
+  ) : null;
+
+const PersonCard = ({ p, onOpen }: { p: Person; onOpen: () => void }) => (
+  <SectionCard
+    title={p.raisedSos ? `${roleLabel(p.role)} · raised the SOS` : `${roleLabel(p.role)} on this trip`}
+    action={
+      p.linkId ? (
+        <Button size="small" type="link" className="!px-0" onClick={onOpen}>
+          Open profile
+        </Button>
+      ) : undefined
     }
-  }, [activeAlerts, selectedSosId]);
+  >
+    <div className="flex items-center gap-3">
+      <Avatar
+        size={40}
+        src={p.photo || undefined}
+        className={`shrink-0 !font-semibold ${p.raisedSos ? "!bg-rose-50 !text-rose-700 dark:!bg-rose-500/15 dark:!text-rose-300" : "!bg-gray-100 !text-gray-600 dark:!bg-white/5 dark:!text-gray-300"}`}
+      >
+        {initialsOf(p.name || "?")}
+      </Avatar>
+      <div className="min-w-0">
+        <p className="m-0 text-[14px] font-semibold text-gray-900 dark:text-gray-50 truncate">{p.name || "Name not available"}</p>
+        {p.code && <p className="m-0 text-[12px] font-mono text-gray-500 dark:text-gray-400">{p.code}</p>}
+      </div>
+    </div>
+    <dl className="m-0 mt-3 space-y-1.5 text-[12.5px]">
+      <div className="flex items-center justify-between gap-2">
+        <dt className="text-gray-500 dark:text-gray-400">Phone</dt>
+        <dd className="m-0">
+          {p.phone ? (
+            <a href={`tel:${p.phone}`} className="font-mono text-gray-900 dark:text-gray-100 hover:text-brand-600 dark:hover:text-brand-300">
+              {p.phone}
+            </a>
+          ) : (
+            <span className="text-gray-400">Not available</span>
+          )}
+        </dd>
+      </div>
+      {p.altPhone && (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500 dark:text-gray-400">Alternate</dt>
+          <dd className="m-0">
+            <a href={`tel:${p.altPhone}`} className="font-mono text-gray-900 dark:text-gray-100 hover:text-brand-600 dark:hover:text-brand-300">
+              {p.altPhone}
+            </a>
+          </dd>
+        </div>
+      )}
+      {p.email && (
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500 dark:text-gray-400">Email</dt>
+          <dd className="m-0 truncate text-gray-800 dark:text-gray-200">{p.email}</dd>
+        </div>
+      )}
+    </dl>
+  </SectionCard>
+);
 
-  // Join SOS tracking room for live location updates
+/* ───────────── page ───────────── */
+
+const SosHandle: React.FC = () => {
+  const dispatch = useAppDispatch();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { modal } = AntdApp.useApp();
+  const { socket, isConnected } = useSocket();
+  const { activeAlerts } = useAppSelector((state) => state.sos);
+  const canResolve = useHasPermission("drivers", "update");
+  const currentUserId = useAppSelector((state) => state.auth.currentUser?.id);
+
+  const [selectedSosId, setSelectedSosId] = useState<string | null>(location.state?.selectedSosId || null);
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const [claiming, setClaiming] = useState(false);
+  const [logsState, setLogsState] = useState<{ loading: boolean; unavailable: boolean }>({ loading: false, unavailable: false });
+  /** Per-alert response checklist. Ticked steps pre-fill "What did you do?" when resolving. */
+  const [checks, setChecks] = useState<Record<string, Record<string, boolean>>>({});
+  const now = useNow(1000);
+
+  // Oldest alert first — it has been waiting the longest.
+  const queue = useMemo(() => [...activeAlerts].sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()), [activeAlerts]);
+
+  // Keep a valid selection (first in queue if none, or if the selected one was resolved).
+  useEffect(() => {
+    if (!selectedSosId || !activeAlerts.some((a) => a.sos_id === selectedSosId)) {
+      setSelectedSosId(queue[0]?.sos_id ?? null);
+    }
+  }, [activeAlerts, queue, selectedSosId]);
+
+  // Join the SOS room for live location updates.
   useEffect(() => {
     if (selectedSosId && socket) {
       socket.emit("join", `sos_${selectedSosId}`);
@@ -40,349 +230,438 @@ const SosHandle: React.FC = () => {
     }
   }, [selectedSosId, socket]);
 
-  const activeAlert = activeAlerts.find(a => a.sos_id === selectedSosId);
-  const isDriver = activeAlert?.user_type?.toLowerCase() === 'driver';
+  const alert = activeAlerts.find((a) => a.sos_id === selectedSosId);
+  const info = alert ? describe(alert) : null;
 
-  const navigate = useNavigate();
+  // Load the activity timeline for the selected alert (live updates arrive via SOS_UPDATED).
+  useEffect(() => {
+    if (!selectedSosId) return;
+    let alive = true;
+    setLogsState({ loading: true, unavailable: false });
+    axiosIns
+      .get(`/api/sos/${selectedSosId}/logs`, { silent: true } as Parameters<typeof axiosIns.get>[1])
+      .then((res) => {
+        if (!alive) return;
+        dispatch(setSosLogs({ sos_id: selectedSosId, logs: res.data?.data || [] }));
+        setLogsState({ loading: false, unavailable: false });
+      })
+      .catch(() => alive && setLogsState({ loading: false, unavailable: true }));
+    return () => {
+      alive = false;
+    };
+  }, [selectedSosId, dispatch]);
 
-  // Extract trip details from enriched data
-  const trip = activeAlert?.trip_details;
-  const userInfo = activeAlert?.user_info;
-  const trustedContacts = activeAlert?.trusted_contacts || [];
+  const handledByMe = !!alert?.acknowledged_by && alert.acknowledged_by === currentUserId;
+  const handledByOther = !!alert?.acknowledged_by && !handledByMe;
 
-  // Build driver/customer display data from the enriched payload
-  const driverData = isDriver
-    ? {
-        name: activeAlert?.name || userInfo?.full_name || 'N/A',
-        id: activeAlert?.user_id || 'N/A',
-        phone: activeAlert?.phone || userInfo?.phone_number || 'N/A',
-        alt_phone: activeAlert?.alt_phone || userInfo?.alternate_contact || 'N/A',
-        email: userInfo?.email || 'N/A',
-        address: userInfo?.address ? `${userInfo.address.street || ''}, ${userInfo.address.city || ''}` : 'N/A',
-        created_at: userInfo?.created_at,
-        profile_pic: activeAlert?.profile_pic || userInfo?.profile_pic_url,
-        t2driver: userInfo?.t2driver,
-      }
-    : {
-        // If customer triggered SOS, driver data comes from trip
-        name: trip?.driver_details?.full_name || trip?.driver_details?.first_name ? `${trip?.driver_details?.first_name} ${trip?.driver_details?.last_name || ''}` : 'N/A',
-        id: trip?.driver_details?.id || 'N/A',
-        phone: trip?.driver_details?.phone_number || 'N/A',
-        alt_phone: 'N/A',
-        email: 'N/A',
-        address: 'N/A',
-        created_at: null,
-        profile_pic: trip?.driver_details?.profile_pic_url,
-        t2driver: null,
-      };
+  const claim = async (takeOver = false) => {
+    if (!alert) return;
+    setClaiming(true);
+    try {
+      const res = await sosApi.acknowledgeSos(alert.sos_id, takeOver);
+      if (res?.data) dispatch(updateSosHandling(res.data as SosHandling));
+      messageApi?.success(takeOver ? "You've taken over this SOS" : "You're handling this SOS");
+    } catch (err) {
+      // Global toast shows the reason (e.g. someone else already took it).
+      console.error("Failed to take SOS:", err);
+    } finally {
+      setClaiming(false);
+    }
+  };
 
-  const customerData = !isDriver
-    ? {
-        name: activeAlert?.name || userInfo?.full_name || 'N/A',
-        id: activeAlert?.user_id || 'N/A',
-        phone: activeAlert?.phone || userInfo?.phone_number || 'N/A',
-        alt_phone: activeAlert?.alt_phone || userInfo?.alternate_contact || 'N/A',
-        email: userInfo?.email || 'N/A',
-        profile_pic: activeAlert?.profile_pic || userInfo?.profile_url,
-        t2driver: userInfo?.t2driver,
-      }
-    : {
-        // If driver triggered SOS, customer data comes from trip
-        name: trip?.user_details?.full_name || trip?.user_details?.first_name ? `${trip?.user_details?.first_name} ${trip?.user_details?.last_name || ''}` : 'N/A',
-        id: trip?.user_details?.id || 'N/A',
-        phone: trip?.user_details?.phone_number || 'N/A',
-        alt_phone: 'N/A',
-        email: trip?.user_details?.email || 'N/A',
-        profile_pic: trip?.user_details?.profile_url,
-        t2driver: null,
-      };
+  const confirmTakeOver = () =>
+    modal.confirm({
+      title: `Take over from ${alert?.acknowledged_by_name || "the other admin"}?`,
+      content: "They'll see that you're now handling this SOS. Let them know so you don't both call.",
+      okText: "Take over",
+      onOk: () => claim(true),
+    });
 
-  // Driver's trusted contacts from the driver model (driver.trusted_contact) if driver SOS
-  // OR from trusted_contacts table
-  const driverTrustedContacts = isDriver
-    ? (() => {
-        // Merge DB trusted_contacts + driver.trusted_contact
-        const dbContacts = trustedContacts.map(c => ({ name: c.name, phone: c.phone, relationship: c.relationship }));
-        const driverModelContacts = userInfo?.trusted_contact
-          ? (Array.isArray(userInfo.trusted_contact) ? userInfo.trusted_contact : [userInfo.trusted_contact])
-              .map((c: any) => ({ name: c.name, phone: c.number, relationship: c.relation_type }))
-          : [];
-        // De-duplicate by phone
-        const all = [...dbContacts];
-        driverModelContacts.forEach((mc: any) => {
-          if (!all.find(c => c.phone === mc.phone)) all.push(mc);
-        });
-        return all;
-      })()
+  const addNote = async (note: string) => {
+    if (!alert) return;
+    const res = await sosApi.addSosNote(alert.sos_id, note);
+    if (res?.data) dispatch(updateSosHandling(res.data as SosHandling));
+  };
+
+  const checklist = info
+    ? [
+        { key: "call", action: "called_raiser", label: `Call ${info.raiser.name?.split(" ")[0] || `the ${info.raiser.role}`} and confirm they're safe` },
+        { key: "location", action: undefined, label: "Check their live location on the map" },
+        ...(info.other ? [{ key: "other", action: "called_other_party", label: `Call the ${info.other.role} on the trip` }] : []),
+        ...(info.contacts.length ? [{ key: "contact", action: "informed_trusted_contact", label: "Inform a trusted contact" }] : []),
+        { key: "emergency", action: "called_emergency_services", label: "Call 112 if anyone is in danger or hurt" },
+      ]
     : [];
+  const done = (alert && checks[alert.sos_id]) || {};
+  const doneCount = checklist.filter((c) => done[c.key]).length;
 
-  const customerTrustedContacts = !isDriver
-    ? (() => {
-        const dbContacts = trustedContacts.map(c => ({ name: c.name, phone: c.phone, relationship: c.relationship }));
-        const emergencyContacts = userInfo?.emergency_contacts
-          ? userInfo.emergency_contacts.map((c: any) => ({ name: c.name, phone: c.phone, relationship: c.relationship }))
-          : [];
-        const all = [...dbContacts];
-        emergencyContacts.forEach((ec: any) => {
-          if (!all.find((c: any) => c.phone === ec.phone)) all.push(ec);
-        });
-        return all;
-      })()
-    : [];
+  const toggleCheck = (key: string, on: boolean) => {
+    if (!alert) return;
+    setChecks((prev) => ({ ...prev, [alert.sos_id]: { ...(prev[alert.sos_id] || {}), [key]: on } }));
+  };
 
-  const activeTrustedContacts = isDriver ? driverTrustedContacts : customerTrustedContacts;
+  const openPerson = (p: Person) =>
+    p.role === "driver"
+      ? navigate(p.linkId ? `/drivers/${encodeURIComponent(p.linkId)}` : "/drivers")
+      : navigate("/customers", { state: { openCustomerDrawer: p.linkId } });
+
+  const submitResolve = async (details: sosApi.ResolveSosDetails) => {
+    if (!alert) return;
+    try {
+      await sosApi.resolveSos(alert.sos_id, details);
+      messageApi?.success("SOS resolved and saved to history");
+      setResolveOpen(false);
+      // The SOS_RESOLVED socket event also removes it; this covers a missed event.
+      dispatch(resolveSosAlert(alert.sos_id));
+    } catch (err) {
+      // The global API error toast already explains what went wrong.
+      console.error("Failed to resolve SOS:", err);
+    }
+  };
+
+  const copy = (text: string, what: string) => {
+    navigator.clipboard?.writeText(text);
+    messageApi?.success(`${what} copied`);
+  };
 
   return (
-    <div className="p-4 md:p-6 bg-white dark:bg-slate-900 min-h-full">
-      <div className="max-w-[1600px] mx-auto flex gap-6">
-
-        {/* Main Content Area */}
-        <div className="flex-1 flex flex-col gap-4 min-w-0">
-          
-          {/* Page Title & Actions */}
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-1 gap-4">
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-bold text-slate-800 dark:text-white m-0">SOS Details</h1>
-              {activeAlerts.length > 0 && (
-                <span className="bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 px-2.5 py-0.5 rounded-full text-xs font-bold border border-red-200 dark:border-red-800/50">
-                  {activeAlerts.length} Active
-                </span>
-              )}
-            </div>
-            
-            <div className="flex flex-wrap items-center gap-2">
-              {activeAlerts.map(alert => (
-                <Button 
-                  key={alert.sos_id}
-                  type={selectedSosId === alert.sos_id ? "primary" : "default"}
-                  danger={selectedSosId === alert.sos_id}
-                  className={selectedSosId !== alert.sos_id ? "border-red-200 dark:border-red-800/50 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40" : ""}
-                  onClick={() => setSelectedSosId(alert.sos_id)}
-                >
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${selectedSosId === alert.sos_id ? 'bg-white' : 'bg-red-500 animate-pulse'}`}></div>
-                    <span className="font-semibold text-xs">{alert.user_type?.toLowerCase() === 'driver' ? 'Driver' : 'Customer'}:</span> {alert.name || alert.driver_name || alert.user_id?.substring(0, 8)}
-                  </div>
-                </Button>
-              ))}
-              
-              {activeAlerts.length > 0 && (
-                <div className="h-6 w-px bg-gray-300 dark:bg-slate-700 mx-1 hidden sm:block"></div>
-              )}
-              
-              <Button 
-                type="default" 
-                icon={<HistoryOutlined />} 
-                className="dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300 dark:hover:text-white dark:hover:border-slate-600"
-                onClick={() => navigate('/sos-history')}
+    <div className="vd-page">
+      <SosResolveModal
+        open={resolveOpen && !!alert}
+        personName={info?.raiser.name || `the ${info?.raiser.role || "user"}`}
+        defaultActions={checklist.filter((c) => c.action && done[c.key]).map((c) => c.action as string)}
+        onCancel={() => setResolveOpen(false)}
+        onSubmit={submitResolve}
+      />
+      <PageHeader
+        title="SOS alerts"
+        description="Live emergencies raised by riders and drivers"
+        icon={<Siren size={20} />}
+        actions={
+          <>
+            <Tooltip title={isConnected ? "New alerts appear here instantly" : "Live updates are paused until the connection is back"}>
+              <span
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium ring-1 ring-inset ${
+                  isConnected
+                    ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:ring-emerald-500/25"
+                    : "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:ring-amber-500/25"
+                }`}
               >
-                SOS History
+                <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? "bg-emerald-500" : "bg-amber-500 animate-pulse"}`} />
+                {isConnected ? "Live" : "Reconnecting…"}
+              </span>
+            </Tooltip>
+            <Button icon={<History size={15} />} onClick={() => navigate("/sos-history")}>
+              History
+            </Button>
+          </>
+        }
+      />
+
+      <div className="flex-1 min-h-0 flex flex-col px-4 md:px-6 pb-5">
+        {queue.length === 0 ? (
+          <div className="vd-card flex-1 flex items-center justify-center p-8">
+            <div className="max-w-sm text-center">
+              <span className="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400 flex items-center justify-center">
+                <ShieldCheck size={26} />
+              </span>
+              <p className="m-0 mt-4 text-[16px] font-semibold text-gray-900 dark:text-gray-50">All clear</p>
+              <p className="m-0 mt-1 text-[13px] text-gray-500 dark:text-gray-400">
+                No one needs help right now. New SOS alerts will appear here{isConnected ? " the moment they're raised" : " once the live connection is back"}.
+              </p>
+              <Button className="mt-4" icon={<History size={14} />} onClick={() => navigate("/sos-history")}>
+                View past alerts
               </Button>
             </div>
           </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4">
+            {/* ── Queue ── */}
+            <aside className="vd-card lg:w-[300px] shrink-0 flex flex-col lg:min-h-0 overflow-hidden">
+              <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+                <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Needs attention</p>
+                <Badge tone="red" dot>
+                  {queue.length} active
+                </Badge>
+              </div>
+              <ul className="m-0 p-1.5 list-none flex lg:flex-col gap-1 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto custom-scrollbar lg:flex-1 lg:min-h-0" aria-label="Active SOS alerts">
+                {queue.map((a) => {
+                  const active = a.sos_id === selectedSosId;
+                  const d = describe(a);
+                  return (
+                    <li key={a.sos_id} className="shrink-0 min-w-[240px] lg:min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSosId(a.sos_id)}
+                        aria-current={active ? "true" : undefined}
+                        className={`relative w-full text-left flex items-start gap-3 pl-3 pr-2.5 py-2.5 rounded-lg border-0 cursor-pointer transition-colors ${
+                          active ? "bg-rose-50 dark:bg-rose-500/10" : "bg-transparent hover:bg-gray-50 dark:hover:bg-white/[0.04]"
+                        }`}
+                      >
+                        {active && <span aria-hidden className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-rose-500" />}
+                        <span className="relative mt-1 flex w-2.5 h-2.5 shrink-0">
+                          <span className="absolute inline-flex w-full h-full rounded-full bg-rose-500 opacity-60 animate-ping" />
+                          <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-rose-500" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">{d.raiser.name || "Unknown"}</span>
+                            <span className="text-[11.5px] tabular-nums text-rose-600 dark:text-rose-400 font-medium shrink-0">{elapsed(a.created_at, now)}</span>
+                          </span>
+                          <span className="block text-[12px] text-gray-500 dark:text-gray-400 truncate">
+                            {roleLabel(d.raiser.role)} · {minutesAgo(a.created_at, now)}
+                            {d.trip?.trip_code ? ` · ${d.trip.trip_code}` : ""}
+                          </span>
+                          {a.acknowledged_by ? (
+                            <span className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-brand-700 dark:text-brand-300">
+                              <Hand size={11} /> {a.acknowledged_by === currentUserId ? "You're handling" : `${a.acknowledged_by_name || "An admin"} handling`}
+                            </span>
+                          ) : (
+                            <span className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-amber-700 dark:text-amber-400">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Not picked up
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </aside>
 
-          <SosHeader activeAlert={activeAlert} />
-
-          {activeAlert ? (
-            <div className="flex flex-col gap-4">
-
-
-          {/* Top Row: Map & Trip Details */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-
-            {/* Map */}
-            <div className="lg:col-span-8 flex flex-col gap-4 h-full">
-              <SosMap />
-            </div>
-
-            {/* Trip Details */}
-            <div className="lg:col-span-4 flex flex-col gap-4">
-              <DetailsCard title="Trip Details" badgeText={trip?.status || activeAlert.trip_status || "N/A"} badgeStatus={trip?.status === 'COMPLETED' ? 'success' : trip?.status === 'CANCELLED' ? 'error' : 'success'}>
-                {trip ? (
-                  <div className="flex flex-col gap-2 text-[13px]">
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Trip ID</span><span className="font-semibold text-slate-800 dark:text-white">{trip.trip_code || trip.trip_id || 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Trip Type</span><span className="font-semibold text-slate-800 dark:text-white">{formatRideType(trip.ride_type)}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Service</span><span className="font-semibold text-slate-800 dark:text-white">{formatRideType(trip.service_type)}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">From</span><span className="font-semibold text-slate-800 dark:text-white text-right max-w-[150px] truncate" title={trip.pickup_address || ''}>{trip.pickup_address || 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">To</span><span className="font-semibold text-slate-800 dark:text-white text-right max-w-[150px] truncate" title={trip.drop_address || ''}>{trip.drop_address || 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Distance</span><span className="font-semibold text-slate-800 dark:text-white">{trip.distance_km ? `${trip.distance_km} km` : 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Fare</span><span className="font-semibold text-slate-800 dark:text-white">{trip.total_fare ? `₹${Number(trip.total_fare).toFixed(2)}` : 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Started At</span><span className="font-semibold text-slate-800 dark:text-white">{trip.scheduled_start_time ? new Date(trip.scheduled_start_time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'N/A'}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500 dark:text-slate-400 font-medium">Vehicle</span><span className="font-semibold text-slate-800 dark:text-white">{trip.vehicle_model || trip.vehicle_type || 'N/A'}</span></div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center py-6 text-gray-400 dark:text-slate-500">
-                    <CarOutlined style={{ fontSize: 28 }} />
-                    <span className="text-sm mt-2">No trip associated</span>
-                  </div>
-                )}
-                {trip && <Button type="default" className="w-full mt-3 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/50 dark:bg-slate-800 font-medium">View Trip</Button>}
-              </DetailsCard>
-            </div>
-          </div>
-
-          {/* Driver and Customer Details */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {/* Driver Details */}
-            <DetailsCard title="Driver Details">
-              <div className={`grid grid-cols-1 ${isDriver ? 'md:grid-cols-2' : ''} gap-4 text-[13px]`}>
-                {/* Basic Details */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-3">
-                    {driverData.profile_pic ? (
-                      <img src={driverData.profile_pic} alt="Driver" className="w-10 h-10 rounded-full border border-gray-200 dark:border-slate-700 object-cover" />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full border border-gray-200 dark:border-slate-700 bg-gray-100 dark:bg-slate-800 flex items-center justify-center">
-                        <UserOutlined className="text-gray-400 dark:text-slate-500" />
+            {/* ── Selected alert ── */}
+            <section className="flex-1 min-w-0 lg:min-h-0 lg:overflow-y-auto custom-scrollbar">
+              {alert && info ? (
+                <div className="flex flex-col gap-4 pb-1">
+                  {/* Alert banner */}
+                  <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-gradient-to-br from-rose-50 to-white dark:from-rose-500/10 dark:to-transparent px-4 md:px-5 py-4">
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Avatar size={48} src={info.raiser.photo || undefined} className="shrink-0 !bg-rose-600 !text-white !font-semibold ring-4 ring-white dark:ring-gray-900">
+                          {initialsOf(info.raiser.name || "?")}
+                        </Avatar>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">SOS · {roleLabel(info.raiser.role)}</span>
+                          </div>
+                          <h2 className="!m-0 text-[19px] leading-7 font-semibold text-gray-900 dark:text-gray-50 truncate">{info.raiser.name || "Unknown person"}</h2>
+                          <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-gray-600 dark:text-gray-300">
+                            <Clock size={13} className="text-gray-400" />
+                            Raised at {clock(alert.created_at)} · waiting{" "}
+                            <b className="tabular-nums text-rose-700 dark:text-rose-300">{elapsed(alert.created_at, now)}</b>
+                          </p>
+                        </div>
                       </div>
-                    )}
-                    <div>
-                      <div className="font-semibold text-slate-800 dark:text-white flex items-center gap-2 leading-tight">
-                        {driverData.name}
-                        {driverData.name !== 'N/A' && <span className="bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-400 px-1.5 py-0.5 rounded text-[10px] border border-green-100 dark:border-green-800/50">Verified</span>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {info.raiser.phone ? (
+                          <CallButton phone={info.raiser.phone} label={`Call ${info.raiser.phone}`} primary />
+                        ) : (
+                          <Badge tone="amber">No phone number on file</Badge>
+                        )}
+                        <CallButton phone={info.raiser.altPhone} label="Alternate" />
+                        {canResolve && (
+                          <Button icon={<CheckCircle2 size={15} />} onClick={() => setResolveOpen(true)} className="!border-emerald-300 !text-emerald-700 hover:!bg-emerald-50 dark:!border-emerald-500/40 dark:!text-emerald-400 dark:hover:!bg-emerald-500/10">
+                            Resolve…
+                          </Button>
+                        )}
                       </div>
-                      <div className="text-gray-500 dark:text-slate-400 text-[11px] mt-0.5">Driver • {driverData.t2driver || driverData.id}</div>
+                    </div>
+
+                    {/* Who is handling it */}
+                    <div
+                      className={`mt-4 flex flex-wrap items-center gap-3 rounded-lg px-3 py-2.5 ${
+                        alert.acknowledged_by ? "bg-white/80 dark:bg-white/[0.04] ring-1 ring-inset ring-gray-200 dark:ring-gray-700" : "bg-amber-50 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/10 dark:ring-amber-500/25"
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                          alert.acknowledged_by ? "bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-300" : "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
+                        }`}
+                      >
+                        <Hand size={15} />
+                      </span>
+                      <p className="m-0 flex-1 min-w-[180px] text-[13px] text-gray-800 dark:text-gray-100">
+                        {handledByMe ? (
+                          <>
+                            <b>You're handling this</b>
+                            {alert.acknowledged_at && <span className="text-gray-500 dark:text-gray-400"> · since {clock(alert.acknowledged_at)}</span>}
+                          </>
+                        ) : handledByOther ? (
+                          <>
+                            <b>{alert.acknowledged_by_name || "Another admin"}</b> is handling this
+                            {alert.acknowledged_at && <span className="text-gray-500 dark:text-gray-400"> · since {clock(alert.acknowledged_at)}</span>}
+                          </>
+                        ) : (
+                          <>
+                            <b className="text-amber-800 dark:text-amber-300">No one has picked this up yet.</b>{" "}
+                            <span className="text-gray-600 dark:text-gray-300">Take it so other admins know you're on it.</span>
+                          </>
+                        )}
+                      </p>
+                      {canResolve && !alert.acknowledged_by && (
+                        <Button type="primary" icon={<Hand size={14} />} loading={claiming} onClick={() => claim(false)}>
+                          I'm handling this
+                        </Button>
+                      )}
+                      {canResolve && handledByOther && (
+                        <Button loading={claiming} onClick={confirmTakeOver}>
+                          Take over
+                        </Button>
+                      )}
                     </div>
                   </div>
-                  <div className="h-px bg-gray-100 dark:bg-slate-800 my-0.5"></div>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-2">
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300"><PhoneOutlined className="text-gray-400 dark:text-slate-500" /> {driverData.phone}</div>
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300"><PhoneOutlined className="text-gray-400 dark:text-slate-500" /> <span className="text-gray-400 dark:text-slate-500 text-[11px]">Alt:</span> {driverData.alt_phone}</div>
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 col-span-2"><MailOutlined className="text-gray-400 dark:text-slate-500" /> {driverData.email}</div>
-                    {driverData.address !== 'N/A' && (
-                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 col-span-2"><EnvironmentOutlined className="text-gray-400 dark:text-slate-500" /> {driverData.address}</div>
-                    )}
-                    {driverData.created_at && (
-                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 col-span-2"><CalendarOutlined className="text-gray-400 dark:text-slate-500" /> {new Date(driverData.created_at).toLocaleDateString([], { dateStyle: 'medium' })}</div>
-                    )}
-                  </div>
-                  <div className="mt-auto pt-2">
-                    <Button type="default" className="text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/50 dark:bg-slate-800 font-medium py-1 px-4 h-auto text-[12px]" onClick={() => navigate('/drivers', { state: { openDriverDrawer: driverData.t2driver || driverData.id } })}>View Driver</Button>
-                  </div>
-                </div>
 
-                {/* Trusted Contacts - only shown when this is the SOS triggerer */}
-                {isDriver && (
-                  <div className="flex flex-col gap-2 md:border-l md:border-gray-200 dark:md:border-slate-800 md:pl-4">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300 text-[12px] mb-1">Trusted SOS Contacts</div>
+                  {/* Map + checklist */}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                    <div className="xl:col-span-7 h-[360px] xl:h-auto xl:min-h-[380px]">
+                      <SosMap latitude={alert.latitude} longitude={alert.longitude} label={info.raiser.name} />
+                    </div>
+                    <div className="xl:col-span-5 flex flex-col gap-4">
+                      <SectionCard
+                        title="Response steps"
+                        description="Ticked steps fill in “What did you do?” when you resolve"
+                        action={<span className="text-[12px] tabular-nums text-gray-500 dark:text-gray-400">{doneCount}/{checklist.length}</span>}
+                      >
+                        <div className="h-1.5 rounded-full bg-gray-100 dark:bg-white/5 overflow-hidden mb-3">
+                          <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${checklist.length ? (doneCount / checklist.length) * 100 : 0}%` }} />
+                        </div>
+                        <ul className="m-0 p-0 list-none space-y-2">
+                          {checklist.map((c) => (
+                            <li key={c.key}>
+                              <Checkbox checked={!!done[c.key]} onChange={(e) => toggleCheck(c.key, e.target.checked)}>
+                                <span className={`text-[13px] ${done[c.key] ? "text-gray-400 line-through" : "text-gray-800 dark:text-gray-200"}`}>{c.label}</span>
+                              </Checkbox>
+                            </li>
+                          ))}
+                        </ul>
+                        <Button block className="mt-3" danger icon={<Phone size={14} />} href="tel:112">
+                          Call emergency services (112)
+                        </Button>
+                      </SectionCard>
 
-                    {activeTrustedContacts.length > 0 ? (
-                      <div className="flex flex-col gap-2">
-                        {activeTrustedContacts.slice(0, 3).map((contact: any, idx: number) => (
-                          <div key={idx} className="flex items-center justify-between bg-gray-50/80 dark:bg-slate-800/80 p-2 rounded border border-gray-100 dark:border-slate-700">
-                            <div className="flex items-center gap-2">
-                              <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 dark:text-blue-400 text-[11px] font-bold">
-                                {contact.name?.charAt(0)?.toUpperCase() || '?'}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-slate-800 dark:text-slate-200 text-[11px] leading-tight">{contact.name} {contact.relationship && <span className="text-gray-400 dark:text-slate-500 font-normal">({contact.relationship})</span>}</div>
-                                <div className="text-gray-500 dark:text-slate-400 text-[10px] leading-tight mt-0.5">{contact.phone}</div>
-                              </div>
-                            </div>
-                            <Button type="default" shape="circle" icon={<PhoneOutlined className="text-[10px]" />} size="small" className="h-6 w-6 min-w-[24px]" />
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-gray-400 dark:text-slate-500 text-[11px] py-4 text-center">No trusted contacts found</div>
-                    )}
+                      <SectionCard title="Activity" description="Who did what — visible to every admin">
+                        <SosActivity
+                          logs={alert.logs}
+                          loading={logsState.loading}
+                          unavailable={logsState.unavailable}
+                          currentUserId={currentUserId}
+                          canWrite={canResolve}
+                          onAddNote={addNote}
+                        />
+                      </SectionCard>
 
-                    {activeTrustedContacts.length > 3 && (
-                      <div className="flex justify-between items-center mt-auto pt-2">
-                        <a href="#" className="text-blue-600 text-[11px] font-medium hover:underline">View all ({activeTrustedContacts.length})</a>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </DetailsCard>
-
-            {/* Customer Details */}
-            <DetailsCard title="Customer Details">
-              <div className={`grid grid-cols-1 ${!isDriver ? 'md:grid-cols-2' : ''} gap-4 text-[13px]`}>
-                {/* Basic Details */}
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center gap-3">
-                    {customerData.profile_pic ? (
-                      <img src={customerData.profile_pic} alt="Customer" className="w-10 h-10 rounded-full border border-gray-200 dark:border-slate-700 object-cover" />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full border border-gray-200 dark:border-slate-700 bg-gray-100 dark:bg-slate-800 flex items-center justify-center">
-                        <UserOutlined className="text-gray-400 dark:text-slate-500" />
-                      </div>
-                    )}
-                    <div>
-                      <div className="font-semibold text-slate-800 dark:text-white flex items-center gap-2 leading-tight">
-                        {customerData.name}
-                        {customerData.name !== 'N/A' && <span className="bg-green-50 dark:bg-green-900/30 text-green-600 dark:text-green-400 px-1.5 py-0.5 rounded text-[10px] border border-green-100 dark:border-green-800/50">Verified</span>}
-                      </div>
-                      <div className="text-gray-500 dark:text-slate-400 text-[11px] mt-0.5">Customer • {customerData.t2driver || customerData.id}</div>
+                      <SectionCard title="Trusted contacts" description={`Saved by the ${info.raiser.role}`}>
+                        {info.contacts.length ? (
+                          <ul className="m-0 p-0 list-none space-y-2">
+                            {info.contacts.map((c, i) => (
+                              <li key={`${c.phone}-${i}`} className="flex items-center gap-2.5">
+                                <Avatar size={30} className="shrink-0 !bg-gray-100 !text-gray-600 dark:!bg-white/5 dark:!text-gray-300 !text-[11px] !font-semibold">
+                                  {initialsOf(c.name || "?")}
+                                </Avatar>
+                                <div className="min-w-0 flex-1">
+                                  <p className="m-0 text-[13px] font-medium text-gray-900 dark:text-gray-100 truncate">
+                                    {c.name || "Unnamed"}
+                                    {c.relationship && <span className="font-normal text-gray-500 dark:text-gray-400"> · {titleCase(c.relationship)}</span>}
+                                  </p>
+                                  <p className="m-0 text-[12px] font-mono text-gray-500 dark:text-gray-400">{c.phone || "—"}</p>
+                                </div>
+                                {c.phone && (
+                                  <Tooltip title={`Call ${c.name || c.phone}`}>
+                                    <Button size="small" shape="circle" icon={<PhoneCall size={13} />} href={`tel:${c.phone}`} aria-label={`Call ${c.name || c.phone}`} />
+                                  </Tooltip>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="m-0 flex items-center gap-2 text-[12.5px] text-gray-500 dark:text-gray-400">
+                            <Users size={14} /> No trusted contacts saved.
+                          </p>
+                        )}
+                      </SectionCard>
                     </div>
                   </div>
-                  <div className="h-px bg-gray-100 dark:bg-slate-800 my-0.5"></div>
-                  <div className="grid grid-cols-2 gap-x-2 gap-y-2">
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300"><PhoneOutlined className="text-gray-400 dark:text-slate-500" /> {customerData.phone}</div>
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300"><PhoneOutlined className="text-gray-400 dark:text-slate-500" /> <span className="text-gray-400 dark:text-slate-500 text-[11px]">Alt:</span> {customerData.alt_phone}</div>
-                    <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 col-span-2"><MailOutlined className="text-gray-400 dark:text-slate-500" /> {customerData.email}</div>
-                  </div>
-                  <div className="mt-auto pt-2">
-                    <Button type="default" className="text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/50 dark:bg-slate-800 font-medium py-1 px-4 h-auto text-[12px]" onClick={() => navigate('/customers', { state: { openCustomerDrawer: customerData.t2driver || customerData.id } })}>View Customer</Button>
-                  </div>
-                </div>
 
-                {/* Trusted Contacts - only shown when customer is the SOS triggerer */}
-                {!isDriver && (
-                  <div className="flex flex-col gap-2 md:border-l md:border-gray-200 dark:md:border-slate-800 md:pl-4">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300 text-[12px] mb-1">Trusted SOS Contacts</div>
-
-                    {activeTrustedContacts.length > 0 ? (
-                      <div className="flex flex-col gap-2">
-                        {activeTrustedContacts.slice(0, 3).map((contact: any, idx: number) => (
-                          <div key={idx} className="flex items-center justify-between bg-gray-50/80 dark:bg-slate-800/80 p-2 rounded border border-gray-100 dark:border-slate-700">
-                            <div className="flex items-center gap-2">
-                              <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 dark:text-blue-400 text-[11px] font-bold">
-                                {contact.name?.charAt(0)?.toUpperCase() || '?'}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-slate-800 dark:text-slate-200 text-[11px] leading-tight">{contact.name} {contact.relationship && <span className="text-gray-400 dark:text-slate-500 font-normal">({contact.relationship})</span>}</div>
-                                <div className="text-gray-500 dark:text-slate-400 text-[10px] leading-tight mt-0.5">{contact.phone}</div>
-                              </div>
-                            </div>
-                            <Button type="default" shape="circle" icon={<PhoneOutlined className="text-[10px]" />} size="small" className="h-6 w-6 min-w-[24px]" />
-                          </div>
-                        ))}
-                      </div>
+                  {/* People + trip */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    <PersonCard p={info.raiser} onOpen={() => openPerson(info.raiser)} />
+                    {info.other ? (
+                      <PersonCard p={info.other} onOpen={() => openPerson(info.other!)} />
                     ) : (
-                      <div className="text-gray-400 dark:text-slate-500 text-[11px] py-4 text-center">No trusted contacts found</div>
+                      <SectionCard title={info.raiser.role === "driver" ? "Rider" : "Driver"}>
+                        <p className="m-0 flex items-center gap-2 text-[12.5px] text-gray-500 dark:text-gray-400">
+                          <UserRound size={14} /> No one else is linked to this alert.
+                        </p>
+                      </SectionCard>
                     )}
-
-                    {activeTrustedContacts.length > 3 && (
-                      <div className="flex justify-between items-center mt-auto pt-2">
-                        <a href="#" className="text-blue-600 text-[11px] font-medium hover:underline">View all ({activeTrustedContacts.length})</a>
-                      </div>
-                    )}
+                    <SectionCard
+                      title="Trip"
+                      action={info.trip?.status ? <Badge tone={info.trip.status === "CANCELLED" ? "gray" : info.trip.status === "COMPLETED" ? "green" : "sky"}>{titleCase(info.trip.status)}</Badge> : undefined}
+                      className="md:col-span-2 xl:col-span-1"
+                    >
+                      {info.trip ? (
+                        <div className="space-y-3 text-[12.5px]">
+                          {(info.trip.trip_code || info.trip.trip_id) && (
+                            <button
+                              type="button"
+                              onClick={() => copy(String(info.trip!.trip_code || info.trip!.trip_id), "Trip ID")}
+                              className="group p-0 border-0 bg-transparent cursor-pointer inline-flex items-center gap-1.5 font-mono text-[13px] font-semibold text-gray-900 dark:text-gray-50 hover:text-brand-600 dark:hover:text-brand-300"
+                            >
+                              {info.trip.trip_code || info.trip.trip_id}
+                              <Copy size={12} className="opacity-50 group-hover:opacity-100" />
+                            </button>
+                          )}
+                          <ol className="m-0 p-0 list-none relative space-y-2.5 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-px before:bg-gray-200 dark:before:bg-gray-700">
+                            <li className="relative pl-5">
+                              <span className="absolute left-0 top-1 w-[11px] h-[11px] rounded-full border-2 border-emerald-500 bg-white dark:bg-gray-900" />
+                              <span className="block text-[11px] uppercase tracking-wide text-gray-400">Pickup</span>
+                              <span className="text-gray-800 dark:text-gray-200">{info.trip.pickup_address || "—"}</span>
+                            </li>
+                            <li className="relative pl-5">
+                              <span className="absolute left-0 top-1 w-[11px] h-[11px] rounded-full border-2 border-rose-500 bg-white dark:bg-gray-900" />
+                              <span className="block text-[11px] uppercase tracking-wide text-gray-400">Drop</span>
+                              <span className="text-gray-800 dark:text-gray-200">{info.trip.drop_address || "—"}</span>
+                            </li>
+                          </ol>
+                          <dl className="m-0 grid grid-cols-2 gap-x-3 gap-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                            {[
+                              ["Type", [titleCase(info.trip.ride_type), titleCase(info.trip.service_type)].filter(Boolean).join(" · ")],
+                              ["Vehicle", info.trip.vehicle_model || info.trip.vehicle_type],
+                              ["Started", info.trip.actual_pickup_time || info.trip.scheduled_start_time ? new Date((info.trip.actual_pickup_time || info.trip.scheduled_start_time)!).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : undefined],
+                              ["Distance", info.trip.distance_km ? `${info.trip.distance_km} km` : undefined],
+                              ["Fare", info.trip.total_fare ? `₹${Number(info.trip.total_fare).toFixed(2)}` : undefined],
+                            ]
+                              .filter(([, v]) => v)
+                              .map(([k, v]) => (
+                                <div key={k} className="min-w-0">
+                                  <dt className="text-[11px] text-gray-400">{k}</dt>
+                                  <dd className="m-0 text-gray-800 dark:text-gray-200 truncate">{v}</dd>
+                                </div>
+                              ))}
+                          </dl>
+                        </div>
+                      ) : (
+                        <p className="m-0 flex items-center gap-2 text-[12.5px] text-gray-500 dark:text-gray-400">
+                          <CarFront size={14} /> Not raised during a trip.
+                        </p>
+                      )}
+                    </SectionCard>
                   </div>
-                )}
-              </div>
-            </DetailsCard>
+
+                  {alert.pickup_address && !info.trip && (
+                    <p className="m-0 flex items-center gap-1.5 text-[12px] text-gray-500 dark:text-gray-400">
+                      <MapPin size={13} /> {alert.pickup_address}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="vd-card h-full flex items-center justify-center p-8">
+                  <EmptyState icon={<Siren size={20} />} title="Pick an alert" description="Choose an alert from the list to see who needs help." />
+                </div>
+              )}
+            </section>
           </div>
-
-          {/* SOS Action Form */}
-          <div className="mt-2">
-            <SosActionForm sosId={selectedSosId} />
-          </div>
-
-            </div>
-          ) : (
-            <div className="flex items-center justify-center bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 p-10 h-[500px]">
-              <div className="text-center">
-                <div className="text-gray-300 dark:text-slate-600 mb-3"><EnvironmentOutlined style={{ fontSize: '48px' }} /></div>
-                <h3 className="text-lg font-semibold text-slate-600 dark:text-slate-300 mb-1">No SOS Alert Selected</h3>
-                <p className="text-gray-400 dark:text-slate-500 text-sm">Select an active alert from the sidebar to view details</p>
-              </div>
-            </div>
-          )}
-
-        </div>
+        )}
       </div>
     </div>
   );

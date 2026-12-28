@@ -1,60 +1,33 @@
 import React from "react";
-import { ArrowUpOutlined, ArrowDownOutlined } from "@ant-design/icons";
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { StatCard as BaseStatCard, type Tone } from "../ui";
 
 interface StatCardProps {
   title: string;
   value: string | number;
-  trend: number; // positive for up, negative for down
-  trendText: string;
   icon: React.ReactNode;
-  iconBgColor: string;
-  iconColor: string;
+  tone?: Tone;
+  /** Percentage change; omit to hide the comparison line. */
+  trend?: number;
+  trendText?: string;
+  hint?: string;
+  loading?: boolean;
 }
 
-const StatCard: React.FC<StatCardProps> = ({
-  title,
-  value,
-  trend,
-  trendText,
-  icon,
-  iconBgColor,
-  iconColor,
-}) => {
-  const isPositive = trend >= 0;
-
-  return (
-    <div className="bg-white dark:bg-slate-800 rounded-2xl p-3 border border-gray-200 dark:border-slate-700 flex items-center gap-3">
-      <div
-        className={`w-[44px] h-[44px] rounded-full flex items-center justify-center shrink-0 shadow-sm`}
-        style={{ background: iconBgColor, color: iconColor }}
-      >
-        <div className="text-xl">{icon}</div>
-      </div>
-      <div className="flex flex-col flex-1 justify-center">
-        <span className="text-slate-500 dark:text-slate-400 font-medium text-[11px] mb-0.5">
-          {title}
+const StatCard: React.FC<StatCardProps> = ({ title, value, icon, tone = "brand", trend, trendText, hint, loading }) => {
+  const trendLine =
+    trend !== undefined ? (
+      <span className="inline-flex items-center gap-1">
+        <span className={`inline-flex items-center font-semibold ${trend >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+          {trend >= 0 ? <ArrowUpRight size={12} /> : <ArrowDownRight size={12} />}
+          {Math.abs(trend)}%
         </span>
-        <div className="flex items-center gap-2">
-          <span className="text-[20px] font-bold text-slate-800 dark:text-white leading-none tracking-tight">
-            {value}
-          </span>
-          <div className="flex flex-col">
-            <span
-              className={`flex items-center text-xs font-bold tracking-tight ${
-                isPositive ? "text-emerald-500" : "text-red-500"
-              }`}
-            >
-              {isPositive ? <ArrowUpOutlined className="mr-1 text-[10px]" /> : <ArrowDownOutlined className="mr-1 text-[10px]" />}
-              {Math.abs(trend)}%
-            </span>
-            <span className="text-slate-400 font-medium text-[11px] whitespace-nowrap mt-0.5">
-              {trendText}
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+        {trendText}
+      </span>
+    ) : (
+      hint
+    );
+  return <BaseStatCard label={title} value={value} icon={icon} tone={tone} hint={trendLine} loading={loading} />;
 };
 
 export default StatCard;

@@ -1,0 +1,129 @@
+/* Brand loader: the T2D logo "driving" — it rolls in, idles, a light sweeps across the letters,
+   speed lines stream behind it and the road markings move underneath. */
+
+.bl-root {
+  transition: opacity 320ms ease;
+}
+.bl-root[data-leaving="true"] {
+  opacity: 0;
+}
+
+.bl-car {
+  animation: bl-roll-in 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.bl-idle {
+  animation: bl-idle 1.4s ease-in-out 700ms infinite;
+}
+
+/* Light sweep, clipped to the logo's shapes with the logo itself as a mask. */
+.bl-shine {
+  -webkit-mask-image: var(--bl-mask);
+  mask-image: var(--bl-mask);
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, transparent 65%);
+  background-size: 260% 100%;
+  animation: bl-shine 2.2s ease-in-out 500ms infinite;
+}
+
+.bl-streak {
+  animation: bl-streak 900ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.bl-road {
+  background-image: repeating-linear-gradient(90deg, currentColor 0 18px, transparent 18px 34px);
+  background-size: 34px 100%;
+  animation: bl-road 520ms linear infinite;
+}
+
+.bl-fade-text {
+  animation: bl-text 400ms ease both;
+}
+
+@keyframes bl-roll-in {
+  from {
+    transform: translateX(-56px) scale(0.92);
+    opacity: 0;
+    filter: blur(3px);
+  }
+  to {
+    transform: none;
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes bl-idle {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(1.5px, -1px);
+  }
+  50% {
+    transform: translate(3px, 0);
+  }
+  75% {
+    transform: translate(1.5px, 1px);
+  }
+}
+
+@keyframes bl-shine {
+  0% {
+    background-position: 130% 0;
+  }
+  60%,
+  100% {
+    background-position: -30% 0;
+  }
+}
+
+@keyframes bl-streak {
+  0% {
+    transform: translateX(14px) scaleX(0.4);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-46px) scaleX(1);
+    opacity: 0;
+  }
+}
+
+@keyframes bl-road {
+  to {
+    background-position: -34px 0;
+  }
+}
+
+@keyframes bl-text {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bl-car,
+  .bl-idle,
+  .bl-shine,
+  .bl-streak,
+  .bl-road,
+  .bl-fade-text {
+    animation: none !important;
+  }
+  .bl-streak {
+    opacity: 0.6;
+  }
+}

@@ -61,7 +61,7 @@ const HotspotTypes = () => {
       } else {
         message.error((resultAction.payload as string) || "Failed to delete hotspot");
       }
-    } catch (error) {
+    } catch {
       message.error("Failed to delete hotspot");
     }
   };
@@ -101,7 +101,7 @@ const HotspotTypes = () => {
 
       setModalVisible(false);
       form.resetFields();
-    } catch (error) {
+    } catch {
       message.error("Failed to save hotspot");
     }
   };

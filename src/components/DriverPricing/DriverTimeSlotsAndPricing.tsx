@@ -264,13 +264,13 @@ const DriverTimeSlotsAndPricing = ({
               Add Slab
             </Button>
           </div>
-          <div className="flex items-center gap-2 p-2 bg-[#EEF5FF] rounded-md">
+          <div className="flex items-center gap-2 p-2 bg-brand-50 dark:bg-brand-500/10 rounded-md">
             <span className="text-xs text-gray-600 min-w-[120px]">From 0 hrs (base)</span>
             <InputNumber value={card.perHourRate} disabled prefix="₹" addonAfter="/hr" size="small" className="w-full" />
           </div>
           {sortedSlabs.map((s) => (
             <div key={s.uid} className="flex items-center gap-2">
-              <div className="flex-1 flex items-center gap-2 p-2 bg-[#F8F9FA] rounded-md">
+              <div className="flex-1 flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800/50 rounded-md">
                 <span className="text-xs text-gray-500">From</span>
                 <InputNumber
                   min={0.5}
@@ -314,7 +314,7 @@ const DriverTimeSlotsAndPricing = ({
           </span>
           <div className="max-h-[26vh] overflow-y-auto flex flex-col gap-2 pr-1">
             {slots.map((slot, index) => (
-              <div key={slot.id} className="p-2 bg-[#F8F9FA] rounded-md flex flex-wrap items-center gap-2">
+              <div key={slot.id} className="p-2 bg-gray-50 dark:bg-gray-800/50 rounded-md flex flex-wrap items-center gap-2">
                 <span className="font-medium text-xs">#{index + 1}</span>
                 <Select
                   value={slot.day}
@@ -356,7 +356,7 @@ const DriverTimeSlotsAndPricing = ({
         </div>
 
         {hotspotEnabled && selectedHotspot && (
-          <div className="w-full p-3 flex flex-col gap-1 bg-[#F8F9FA] rounded-md">
+          <div className="w-full p-3 flex flex-col gap-1 bg-gray-50 dark:bg-gray-800/50 rounded-md">
             <div className="flex gap-2 items-center">
               <Tag color="processing">
                 <span className="flex gap-1 items-center">

@@ -1,506 +1,423 @@
-import { useState, useEffect, useMemo } from "react";
-import { IoMdRefresh } from "react-icons/io";
-import { Users, Filter } from "lucide-react";
-import {
-  CarOutlined,
-  CloseCircleOutlined,
-  ExclamationCircleOutlined,
-  EnvironmentOutlined,
-  SearchOutlined,
-} from "@ant-design/icons";
-import { Select, DatePicker, Slider, Spin, Pagination } from "antd";
-import DriverTable from "../components/DriverTable/DriverTable";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Users, RefreshCw, Star, X, AlertTriangle, Download } from "lucide-react";
+import { Select, DatePicker, Slider, Spin, Pagination, Button, Popover, Tooltip, message } from "antd";
 import dayjs from "dayjs";
+import DriverTable from "../components/DriverTable/DriverTable";
 import DriverStats from "../components/Drivers/DriverStats";
-import { useAppDispatch, useAppSelector } from "../store/hooks";
-import { fetchDrivers } from "../store/slices/driverSlice";
-import type { Driver, DriverStatus } from "../store/slices/driverSlice";
-import { isOnboardingCompleted } from "../utils/driverOnboarding";
+import { PageHeader, SegmentedTabs, SearchInput, EmptyState } from "../components/ui";
+import {
+  useDriverFleet,
+  hasFleetFilters,
+  FLEET_STATUSES,
+  FLEET_SOURCES,
+  FLEET_PAGE_SIZES,
+} from "../hooks/useDriverFleet";
+import { exportFleetCsv, type FleetSource } from "../api/driverFleetApi";
+import { ColumnPicker } from "../components/Drivers/ColumnPicker";
+import { IssueChips } from "../components/ui/IssueChips";
+import { useFleetColumns } from "../components/Drivers/useFleetColumns";
+import { useLiveDrivers } from "../hooks/useLiveDrivers";
+import { StatusChangeModal, type StatusAction } from "../components/Drivers/StatusChangeModal";
+import { rowKeyOf } from "../components/DriverTable/rowKey";
+import { BULK_MAX } from "../api/driverAdminApi";
+import { useHasPermission } from "../hooks/usePermission";
+import type { Driver } from "../store/slices/driverSlice";
+import type { LiveDriver } from "../api/liveTrackingApi";
+import { ATTENTION_FILTERS } from "../utils/compliance";
 
-export interface Filters {
-  search: string;
-  status: DriverStatus[];
-  plan: string[];
-  rating: [number, number];
-  joined_at: Date | null;
-}
+const SOURCE_LABEL: Record<FleetSource, string> = { app: "App", web: "Web", offline: "Offline" };
+const SEARCH_DEBOUNCE_MS = 300;
+const DATE_FMT = "YYYY-MM-DD";
 
-const STATUSES: DriverStatus[] = ["active", "inactive", "suspended", "rejected", "blocked"];
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Multi-selects stay one line: the single pick's label, or "N <noun>" for more. */
+const compactTags = (noun: string) => ({
+  maxTagCount: 0 as const,
+  maxTagPlaceholder: (omitted: { label?: React.ReactNode }[]) =>
+    omitted.length === 1 ? omitted[0].label : `${omitted.length} ${noun}`,
+});
 
 const Drivers = () => {
-  const dispatch = useAppDispatch();
-  const { drivers: DATA, loading, error } = useAppSelector((state) => state.drivers);
-  const [filteredData, setFilteredData] = useState<Driver[]>(DATA);
+  const { query, update, reset, data, loading, error, stats, statsLoading, reload } = useDriverFleet();
+  const [columns, setColumns] = useFleetColumns();
 
-  const [filters, setFilters] = useState<Filters>({
-    search: "",
-    status: [],
-    plan: [],
-    rating: [0, 5],
-    joined_at: null,
-  });
+  // Live status for the table, from the same feed as the live map.
+  const liveFeed = useLiveDrivers(true);
+  const liveConnected = liveFeed.connection === "live" || liveFeed.connection === "reconnecting";
+  const liveById = useMemo(() => {
+    if (!liveConnected) return null;
+    const m = new Map<string, LiveDriver>();
+    for (const d of liveFeed.drivers) m.set(d.driverId, d);
+    return m;
+  }, [liveFeed.drivers, liveConnected]);
 
-  const [currentView, setCurrentView] = useState<"all" | "active" | "restricted">("all");
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(15);
-
+  // The Online tab is a server list; when drivers come online or go offline, reload it quietly.
+  const onlineKey = useMemo(
+    () => (liveById ? Array.from(liveById.keys()).sort().join(",") : null),
+    [liveById],
+  );
+  const lastOnlineKey = useRef(onlineKey);
   useEffect(() => {
-    dispatch(fetchDrivers());
-  }, [dispatch]);
+    const previous = lastOnlineKey.current;
+    lastOnlineKey.current = onlineKey;
+    if (query.view !== "online" || previous === null || onlineKey === null || previous === onlineKey) return;
+    const t = setTimeout(reload, 1500);
+    return () => clearTimeout(t);
+  }, [onlineKey, query.view, reload]);
 
-  // Dynamic plan options from data
-  const planOptions = useMemo(() => {
-    const plans = new Set<string>();
-    DATA.forEach((d) => {
-      if (d.active_subscription?.plan_name) {
-        plans.add(d.active_subscription.plan_name);
+  // Selection for bulk actions. Survives paging; cleared when the filters or tab change.
+  const canUpdate = useHasPermission("drivers", "update");
+  const [selected, setSelected] = useState<Map<string, Driver>>(new Map());
+  const [bulkAction, setBulkAction] = useState<StatusAction | null>(null);
+  const filterKey = JSON.stringify({ ...query, page: 0, limit: 0, sort: "", order: "" });
+  useEffect(() => setSelected(new Map()), [filterKey]);
+  const onSelectionChange = (keys: string[], rows: (Driver | undefined)[]) => {
+    setSelected((prev) => {
+      const byKey = new Map<string, Driver>();
+      for (const row of rows) if (row) byKey.set(rowKeyOf(row), row);
+      const next = new Map<string, Driver>();
+      for (const key of keys) {
+        const row = byKey.get(key) ?? prev.get(key);
+        if (row) next.set(key, row);
       }
+      return next;
     });
-    return Array.from(plans)
-      .sort()
-      .map((p) => ({ value: p, label: p }));
-  }, [DATA]);
+  };
+  const selectedDrivers = Array.from(selected.values());
+  const overBulkLimit = selectedDrivers.length > BULK_MAX;
 
-  useEffect(() => {
-    let tempData = Array.isArray(DATA) ? [...DATA] : [];
-
-    // Show only drivers who have completed all verification stages (Docs + Video KYC + Driving Test)
-    tempData = tempData.filter((d) => isOnboardingCompleted(d));
-
-    // Search by Name, System ID, or T2Drive ID
-    if (filters.search) {
-      const searchText = filters.search.toLowerCase();
-      tempData = tempData.filter(
-        (d) =>
-          d.full_name?.toLowerCase().includes(searchText) ||
-          d.driver_id?.toLowerCase().includes(searchText) ||
-          d.t2driver?.toLowerCase().includes(searchText) ||
-          d.id?.toLowerCase().includes(searchText),
-      );
+  const [exporting, setExporting] = useState(false);
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const result = await exportFleetCsv(query);
+      if (result.truncatedAt) {
+        message.warning(`Exported the first ${result.truncatedAt.toLocaleString("en-IN")} drivers. Narrow the filters to export the rest.`);
+      } else {
+        message.success(`Exported ${result.rows.toLocaleString("en-IN")} driver${result.rows === 1 ? "" : "s"}.`);
+      }
+    } catch {
+      message.error("Couldn't export drivers. Please try again.");
+    } finally {
+      setExporting(false);
     }
-
-    if (filters.status.length > 0) {
-      const selectedStatuses = Array.isArray(filters.status) ? filters.status : [filters.status];
-      tempData = tempData.filter((driver) => selectedStatuses.includes(driver.status));
-    }
-
-    // Subscription Plan Filter
-    if (filters.plan.length > 0) {
-      const selectedPlans = Array.isArray(filters.plan) ? filters.plan : [filters.plan];
-      tempData = tempData.filter((driver) =>
-        selectedPlans.includes(driver.active_subscription?.plan_name || ""),
-      );
-    }
-
-    // Rating range filter
-    if (filters.rating && (filters.rating[0] > 0 || filters.rating[1] < 5)) {
-      const [min, max] = filters.rating;
-      tempData = tempData.filter((item) => {
-        const itemValue = Number(item.rating ?? 0);
-        return itemValue >= min && itemValue <= max;
-      });
-    }
-
-    if (filters.joined_at) {
-      tempData = tempData.filter((driver) =>
-        dayjs(driver.created_at).isSame(filters.joined_at, "day"),
-      );
-    }
-
-    setCurrentPage(1);
-    setFilteredData(tempData);
-  }, [DATA, filters]);
-
-  const { allFleetDrivers, activeDrivers, restrictedDrivers } = useMemo(() => {
-    return {
-      allFleetDrivers: filteredData.filter((d) => d.status !== "rejected"),
-      activeDrivers: filteredData.filter((d) => d.status === "active"),
-      restrictedDrivers: filteredData.filter(
-        (d) => d.status !== "active" && isOnboardingCompleted(d),
-      ),
-    };
-  }, [filteredData]);
-
-  const applyFilters = (values: Partial<Filters>) => {
-    setCurrentPage(1);
-    setFilters((prev) => ({
-      ...prev,
-      ...values,
-    }));
   };
 
-  const hasActiveFilters =
-    filters.search ||
-    filters.status.length > 0 ||
-    filters.plan.length > 0 ||
-    filters.joined_at ||
-    filters.rating[0] > 0 ||
-    filters.rating[1] < 5;
+  // The box updates at once; the URL (and the request) follow after a short pause.
+  const [searchText, setSearchText] = useState(query.search);
+  const lastSent = useRef(query.search);
+  useEffect(() => {
+    // Follow outside changes (Clear filters, back/forward) without fighting the typing.
+    if (query.search !== lastSent.current) {
+      lastSent.current = query.search;
+      setSearchText(query.search);
+    }
+  }, [query.search]);
+  useEffect(() => {
+    if (searchText === lastSent.current) return;
+    const t = setTimeout(() => {
+      lastSent.current = searchText;
+      update({ search: searchText });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [searchText, update]);
 
-  const TableSection = ({
-    data,
-    flexClass = "flex-1",
-    extraClasses = "",
-  }: any) => (
-    <div
-      className={`${flexClass} flex flex-col min-h-[400px] bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700 overflow-hidden pb-1 ${extraClasses}`}
-    >
-      <div className="flex-grow min-h-0 overflow-hidden">
-        <DriverTable
-          data={data}
-          currentPage={currentPage}
-          pageSize={pageSize}
-          onPageChange={(page, size) => {
-            setCurrentPage(page);
-            setPageSize(size);
-          }}
-        />
-      </div>
-    </div>
-  );
+  // Rating slider: drag locally, apply when released.
+  const [ratingDraft, setRatingDraft] = useState<[number, number]>(query.rating);
+  useEffect(() => setRatingDraft(query.rating), [query.rating]);
 
-  const ViewItem = ({ icon, label, count, isActive, onClick, activeColorClass = "text-blue-600 dark:text-blue-400", bgActiveColorClass = "bg-blue-50/80 dark:bg-blue-500/10", badgeColorClass = "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300" }: any) => (
-    <div
-      onClick={onClick}
-      className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${isActive
-        ? `${bgActiveColorClass} ${activeColorClass} font-bold`
-        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-        }`}
-    >
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-xs">{icon}</span>
-        <span>{label}</span>
-      </div>
-      {count !== undefined && (
-        <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${isActive
-          ? badgeColorClass
-          : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-          }`}>
-          {count}
-        </span>
-      )}
-    </div>
-  );
+  const ratingFiltered = query.rating[0] > 0 || query.rating[1] < 5;
+  const filtered = hasFleetFilters(query) || searchText.trim() !== "";
+  const counts = data?.counts;
+  const total = data?.pagination.total ?? 0;
+  const drivers = data?.drivers ?? [];
+  const rangeStart = total > 0 ? (query.page - 1) * query.limit + 1 : 0;
+  const rangeEnd = Math.min(query.page * query.limit, total);
+  const firstLoad = loading && !data;
+
+  const planOptions = (stats?.plans ?? []).map((p) => ({ value: p, label: p }));
+  // Keep plans picked from a link selectable even if no driver is on them now.
+  for (const p of query.plan) if (!planOptions.some((o) => o.value === p)) planOptions.push({ value: p, label: p });
+  const cityOptions = (stats?.cities ?? []).map((c) => ({ value: c, label: c }));
+  for (const c of query.city) if (!cityOptions.some((o) => o.value.toLowerCase() === c.toLowerCase())) cityOptions.push({ value: c, label: c });
+  const onlineCount = data && !data.liveAvailable ? undefined : counts?.online;
 
   return (
-    <div className="flex flex-col h-full w-full bg-[#f8f9fa] dark:bg-[#0b0f19] overflow-hidden">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0">
-        {/* Title & Description */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <Users size={16} strokeWidth={2.5} />
+    // Below md the stats push the table out of view, so the page scrolls instead of the table shrinking.
+    <div className="vd-page max-md:overflow-y-auto!">
+      <PageHeader
+        title="Drivers"
+        description="Monitor and manage your onboarded fleet"
+        icon={<Users size={20} />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Tooltip title={total ? "Download the filtered list as a CSV file" : "Nothing to export"}>
+              <Button icon={<Download size={15} />} onClick={handleExport} loading={exporting} disabled={!total}>
+                Export
+              </Button>
+            </Tooltip>
+            <Tooltip title="Refresh">
+              <Button
+                icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />}
+                onClick={reload}
+                aria-label="Refresh drivers"
+              />
+            </Tooltip>
           </div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Drivers</h1>
-          <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0 hidden lg:block">View and manage fleet drivers</p>
-        </div>
+        }
+      />
 
-        {/* Search Bar */}
-        <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-          <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-          <input
-            type="text"
-            placeholder="Search drivers by name or ID..."
-            className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400 border-none shadow-none focus:ring-0"
-            value={filters.search}
-            onChange={(e) => applyFilters({ search: e.target.value })}
-          />
-          <div className="absolute right-3">
-            <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-              ⌘K
-            </span>
-          </div>
-        </div>
+      <div className="flex-1 min-h-0 max-md:flex-none flex flex-col gap-4 px-6 pb-5">
+        <DriverStats stats={stats} loading={statsLoading} onOpenAttention={() => update({ view: "attention" })} />
 
-        {/* Results & Refresh */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-100 dark:border-emerald-500/20">
-            <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-            <span className="text-[11px] font-black tracking-widest uppercase">
-              {activeDrivers.length} ACTIVE
-            </span>
-          </div>
-          <div className="flex items-center gap-2 bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 px-3 py-1.5 rounded-full border border-blue-100 dark:border-blue-500/20">
-            <span className="text-[11px] font-black tracking-widest uppercase">
-              {DATA.length} TOTAL
-            </span>
-          </div>
-
-          <button
-            onClick={() => dispatch(fetchDrivers())}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all"
-          >
-            <IoMdRefresh className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* SIDEBAR */}
-        <div className="w-[220px] flex-shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col z-10 shadow-[2px_0_10px_rgba(0,0,0,0.02)]">
-          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-8 custom-scrollbar">
-            {/* VIEWS SECTION */}
-            <div className="flex flex-col gap-1">
-              <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5 block">
-                Views
+        <section className="vd-card flex-1 min-h-[420px] max-md:min-h-[640px] flex flex-col overflow-hidden">
+          {/* Bulk actions */}
+          {selectedDrivers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-brand-50/70 dark:bg-brand-500/10 border-b border-brand-100 dark:border-brand-500/20">
+              <span className="text-[13px] font-semibold text-gray-800 dark:text-gray-100 tabular-nums">
+                {selectedDrivers.length} selected
               </span>
-
-              <div className="space-y-1">
-                <ViewItem
-                  icon={<EnvironmentOutlined />}
-                  label="All Drivers"
-                  count={allFleetDrivers.length}
-                  isActive={currentView === "all"}
-                  onClick={() => setCurrentView("all")}
-                  activeColorClass="text-blue-500"
-                  bgActiveColorClass="bg-blue-50/80 dark:bg-blue-900/30"
-                  badgeColorClass="bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-400"
-                />
-                <ViewItem
-                  icon={<CarOutlined />}
-                  label="Active"
-                  count={activeDrivers.length}
-                  isActive={currentView === "active"}
-                  onClick={() => setCurrentView("active")}
-                  activeColorClass="text-emerald-600 dark:text-emerald-400"
-                  bgActiveColorClass="bg-emerald-50/80 dark:bg-emerald-500/10"
-                  badgeColorClass="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-                />
-                <ViewItem
-                  icon={<ExclamationCircleOutlined />}
-                  label="Restricted"
-                  count={restrictedDrivers.length}
-                  isActive={currentView === "restricted"}
-                  onClick={() => setCurrentView("restricted")}
-                  activeColorClass="text-rose-600 dark:text-rose-400"
-                  bgActiveColorClass="bg-rose-50/80 dark:bg-rose-500/10"
-                  badgeColorClass="bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300"
-                />
-              </div>
+              {overBulkLimit && (
+                <span className="text-[12px] text-red-600 dark:text-red-400">Pick up to {BULK_MAX} at a time</span>
+              )}
+              {canUpdate && (
+                <div className="flex flex-wrap items-center gap-1.5 ml-2">
+                  {(
+                    [
+                      ["activate", "Activate"],
+                      ["deactivate", "Deactivate"],
+                      ["suspend", "Suspend"],
+                      ["block", "Block"],
+                    ] as [StatusAction, string][]
+                  ).map(([action, label]) => (
+                    <Button
+                      key={action}
+                      size="small"
+                      danger={action === "block"}
+                      disabled={overBulkLimit}
+                      onClick={() => setBulkAction(action)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <Button size="small" type="text" className="ml-auto" icon={<X size={13} />} onClick={() => setSelected(new Map())}>
+                Clear selection
+              </Button>
             </div>
+          )}
 
+          {/* Toolbar */}
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+            <SegmentedTabs
+              value={query.view}
+              onChange={(view) => update({ view })}
+              items={[
+                { key: "all", label: "All", count: counts?.all },
+                { key: "active", label: "Active", count: counts?.active },
+                { key: "online", label: "Online now", count: onlineCount },
+                { key: "restricted", label: "Restricted", count: counts?.restricted },
+                { key: "attention", label: "Needs attention", count: counts?.attention, alert: true },
+              ]}
+            />
+
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder="Name, ID, phone or email"
+              className="w-full sm:w-64 lg:w-72"
+            />
+
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <Select
+                mode="multiple"
+                placeholder="Status"
+                className="min-w-[130px]"
+                options={FLEET_STATUSES.map((s) => ({ label: capitalize(s), value: s }))}
+                value={query.status}
+                onChange={(status) => update({ status })}
+                {...compactTags("statuses")}
+                allowClear
+              />
+              <Select
+                mode="multiple"
+                placeholder="Plan"
+                className="min-w-[130px]"
+                options={planOptions}
+                value={query.plan}
+                onChange={(plan) => update({ plan })}
+                {...compactTags("plans")}
+                allowClear
+                notFoundContent={<span className="text-xs text-gray-400">No plans</span>}
+              />
+              <Select
+                mode="multiple"
+                placeholder="Source"
+                className="min-w-[120px]"
+                options={FLEET_SOURCES.map((s) => ({ label: SOURCE_LABEL[s], value: s }))}
+                value={query.source}
+                onChange={(source) => update({ source })}
+                {...compactTags("sources")}
+                allowClear
+              />
+              <Select
+                mode="multiple"
+                placeholder="City"
+                className="min-w-[120px]"
+                options={cityOptions}
+                value={query.city}
+                onChange={(city) => update({ city })}
+                {...compactTags("cities")}
+                allowClear
+                showSearch
+                notFoundContent={<span className="text-xs text-gray-400">No cities</span>}
+              />
+              <DatePicker.RangePicker
+                placeholder={["Joined from", "To"]}
+                className="w-[240px]"
+                allowEmpty={[true, true]}
+                disabledDate={(d) => d.isAfter(dayjs(), "day")}
+                value={[
+                  query.joinedFrom ? dayjs(query.joinedFrom) : null,
+                  query.joinedTo ? dayjs(query.joinedTo) : null,
+                ]}
+                onChange={(range) =>
+                  update({
+                    joinedFrom: range?.[0] ? range[0].format(DATE_FMT) : null,
+                    joinedTo: range?.[1] ? range[1].format(DATE_FMT) : null,
+                  })
+                }
+              />
+              <Popover
+                trigger="click"
+                placement="bottomRight"
+                content={
+                  <div className="w-60 py-1">
+                    <div className="flex justify-between text-[12px] text-gray-500 mb-1">
+                      <span>Rating range</span>
+                      <span className="font-semibold text-gray-800 dark:text-gray-100">
+                        {ratingDraft[0].toFixed(1)} – {ratingDraft[1].toFixed(1)} ★
+                      </span>
+                    </div>
+                    <Slider
+                      range
+                      min={0}
+                      max={5}
+                      step={0.1}
+                      value={ratingDraft}
+                      onChange={(val: number[]) => setRatingDraft([val[0], val[1]])}
+                      onChangeComplete={(val: number[]) => update({ rating: [val[0], val[1]] })}
+                      tooltip={{ formatter: (v) => `${v}★` }}
+                    />
+                  </div>
+                }
+              >
+                <Button icon={<Star size={14} />} type={ratingFiltered ? "primary" : "default"} ghost={ratingFiltered}>
+                  {ratingFiltered ? `${query.rating[0]}–${query.rating[1]}★` : "Rating"}
+                </Button>
+              </Popover>
+              <ColumnPicker value={columns} onChange={setColumns} />
+              {filtered && (
+                <Button
+                  type="text"
+                  icon={<X size={14} />}
+                  onClick={() => {
+                    lastSent.current = "";
+                    setSearchText("");
+                    reset();
+                  }}
+                >
+                  Clear
+                </Button>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* RIGHT MAIN CONTENT */}
-        <div className="flex-1 flex flex-col min-w-0 bg-slate-50/50 dark:bg-[#0f172a] relative">
-          {/* Scrollable Main Content */}
-          <div className="flex-1 overflow-hidden p-4 flex flex-col gap-2 pb-20">
-            <DriverStats drivers={DATA} loading={loading} />
+          {query.view === "attention" && (
+            <IssueChips filters={ATTENTION_FILTERS} value={query.issue} counts={data?.issueCounts} onChange={(issue) => update({ issue })} />
+          )}
 
-            {/* HORIZONTAL FILTERS BAR */}
-            <div className="bg-white dark:bg-slate-800 p-3 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 shadow-sm rounded-none">
-              <div className="flex items-center gap-2 px-3 border-r border-slate-200 dark:border-slate-700 text-slate-400 shrink-0">
-                <Filter size={16} className="text-indigo-500" />
-                <span className="text-[11px] font-black uppercase tracking-widest">FILTERS</span>
-              </div>
-
-              <div className="flex-1 flex flex-wrap items-center gap-4 dark-theme-select-override">
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Status:</span>
-                  <Select
-                    mode="multiple"
-                    placeholder="All Statuses"
-                    className="w-48 custom-driver-select"
-                    options={STATUSES.map((s) => ({ label: s.toUpperCase(), value: s }))}
-                    value={filters.status}
-                    onChange={(val) => applyFilters({ status: val })}
-                    maxTagCount="responsive"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Plan:</span>
-                  <Select
-                    mode="multiple"
-                    placeholder="All Plans"
-                    className="w-48 custom-driver-select"
-                    options={planOptions}
-                    value={filters.plan}
-                    onChange={(val) => applyFilters({ plan: val })}
-                    maxTagCount="responsive"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Joined:</span>
-                  <DatePicker
-                    placeholder="Select Date"
-                    className="w-36 custom-picker-compact"
-                    value={filters.joined_at ? dayjs(filters.joined_at) : null}
-                    onChange={(date) => applyFilters({ joined_at: date ? date.toDate() : null })}
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 flex-1 min-w-[150px] max-w-[250px]">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Rating:</span>
-                  <Slider
-                    range
-                    min={0}
-                    max={5}
-                    step={0.1}
-                    value={filters.rating}
-                    onChange={(val: any) => applyFilters({ rating: val })}
-                    tooltip={{ formatter: (v) => `${v}★` }}
-                    className="flex-1 m-0"
-                  />
-                </div>
-
-                {hasActiveFilters && (
-                  <button
-                    onClick={() => setFilters({ search: "", status: [], plan: [], rating: [0, 5], joined_at: null })}
-                    className="ml-auto px-3 py-1.5 rounded text-[11px] font-black uppercase tracking-widest text-rose-500 bg-rose-50 hover:bg-rose-100 dark:bg-rose-500/10 dark:hover:bg-rose-500/20 transition-all"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {loading && DATA.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center p-20 bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700">
+          {/* Table */}
+          <div className="relative flex-1 min-h-0 overflow-hidden">
+            {firstLoad ? (
+              <div className="h-full flex items-center justify-center">
                 <Spin size="large" />
               </div>
-            ) : error ? (
-              <div className="flex items-center justify-center p-20 bg-rose-50 rounded-sm border border-rose-100 text-rose-500 font-bold shadow-sm">
-                {error}
-              </div>
+            ) : error && !data ? (
+              <EmptyState
+                icon={<AlertTriangle size={20} />}
+                title="Couldn't load drivers"
+                description={error}
+                action={<Button onClick={reload}>Try again</Button>}
+              />
             ) : (
-              <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                {currentView === "all" && (
-                  <TableSection
-                    title="Fleet Overview"
-                    icon={<EnvironmentOutlined />}
-                    data={allFleetDrivers}
-                    count={allFleetDrivers.length}
-                    flexClass="flex-1 h-full"
-                    extraClasses="border-none rounded-none !min-h-0"
-                    colorClass="bg-indigo-600"
-                    bgColorClass="from-indigo-50 dark:from-indigo-900/30"
-                    borderColorClass="border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 bg-indigo-100/50 dark:bg-indigo-900/30 font-black"
-                  />
+              <>
+                {error && (
+                  <div className="flex items-center gap-2 px-4 py-2 text-[12px] text-red-700 bg-red-50 dark:bg-red-500/10 dark:text-red-300 border-b border-red-100 dark:border-red-500/20">
+                    <AlertTriangle size={14} />
+                    <span className="flex-1">Couldn't refresh the list: {error}</span>
+                    <Button size="small" type="link" onClick={reload}>
+                      Retry
+                    </Button>
+                  </div>
                 )}
-                {currentView === "active" && (
-                  <TableSection
-                    title="Verified & Active"
-                    icon={<CarOutlined />}
-                    data={activeDrivers}
-                    count={activeDrivers.length}
-                    flexClass="flex-1 h-full"
-                    extraClasses="border-none rounded-none !min-h-0"
-                    colorClass="bg-emerald-500 shadow-lg shadow-emerald-500/40"
-                    bgColorClass="from-emerald-50 dark:from-emerald-900/30 via-emerald-50/10 dark:via-emerald-900/10"
-                    borderColorClass="border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 bg-emerald-100/50 dark:bg-emerald-900/30 font-black"
+                <div className={`h-full transition-opacity ${loading ? "opacity-60 pointer-events-none" : ""}`} aria-busy={loading}>
+                  <DriverTable
+                    data={drivers}
+                    live={liveById}
+                    liveNow={liveFeed.serverNow()}
+                    visibleColumns={columns}
+                    selection={{ keys: Array.from(selected.keys()), onChange: onSelectionChange }}
+                    serverSort={{
+                      sort: query.sort,
+                      order: query.order,
+                      onChange: (sort, order) => update({ sort, order }),
+                    }}
+                    emptyDescription={
+                      filtered
+                        ? "Try a different search or clear some filters."
+                        : query.view === "online"
+                          ? "No drivers are online right now."
+                          : query.view === "attention"
+                            ? "Nothing needs attention: documents, ratings and SOS are all in order."
+                            : "No drivers in this view yet."
+                    }
                   />
-                )}
-                {currentView === "restricted" && (
-                  <TableSection
-                    title="Suspended / Blocked / Rejected"
-                    icon={<CloseCircleOutlined />}
-                    data={restrictedDrivers}
-                    count={restrictedDrivers.length}
-                    flexClass="flex-1 h-full"
-                    extraClasses="border-none rounded-none !min-h-0"
-                    colorClass="bg-slate-400"
-                    bgColorClass="from-slate-50 dark:from-slate-800/50"
-                    borderColorClass="border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 font-black"
-                  />
-                )}
-              </div>
+                </div>
+              </>
             )}
           </div>
 
-          {/* Sticky Pagination Footer */}
-          {(() => {
-            const currentViewData = currentView === "all" ? allFleetDrivers : currentView === "active" ? activeDrivers : restrictedDrivers;
-            return (
-              <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                  Showing {currentViewData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-                  {Math.min(currentPage * pageSize, currentViewData.length)} of {currentViewData.length} drivers
-                </span>
-                <Pagination
-                  current={currentPage}
-                  pageSize={pageSize}
-                  total={currentViewData.length}
-                  onChange={(page, size) => {
-                    setCurrentPage(page);
-                    setPageSize(size);
-                  }}
-                  showSizeChanger
-                  pageSizeOptions={[10, 15, 20, 50, 100]}
-                  size="small"
-                />
-              </div>
-            );
-          })()}
-        </div>
-
-        <style>{`
-        /* Filter input styling overrides to match dark mode search bar */
-        .custom-driver-select .ant-select-selector {
-          border-radius: 8px !important;
-        }
-
-         .dark .dark-theme-select-override .custom-driver-select {
-           border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selector,
-        html.dark .dark-theme-select-override .ant-select-selector {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-          color: #f1f5f9 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-item,
-        html.dark .dark-theme-select-override .ant-select-selection-item {
-          color: #f1f5f9 !important;
-          background-color: #1e293b !important;
-          border-color: #334155 !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-selection-placeholder,
-        html.dark .dark-theme-select-override .ant-select-selection-placeholder {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-arrow,
-        html.dark .dark-theme-select-override .ant-select-arrow {
-          color: #64748b !important;
-        }
-        
-        .dark .dark-theme-select-override .ant-select-clear,
-        html.dark .dark-theme-select-override .ant-select-clear {
-          background-color: transparent !important;
-          color: #64748b !important;
-        }
-
-        .custom-picker-compact.ant-picker {
-          border-radius: 8px !important;
-        }
-        .dark .custom-picker-compact.ant-picker {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-        }
-        .dark .custom-picker-compact.ant-picker .ant-picker-input > input {
-          color: #f1f5f9 !important;
-        }
-        .dark .custom-picker-compact.ant-picker .ant-picker-input > input::placeholder {
-          color: #64748b !important;
-        }
-        .dark .custom-picker-compact.ant-picker .ant-picker-suffix {
-          color: #94a3b8 !important;
-        }
-        .dark .custom-picker-compact.ant-picker .ant-picker-clear {
-          background-color: transparent !important;
-          color: #94a3b8 !important;
-        }
-      `}</style>
+          {/* Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-gray-100 dark:border-gray-800">
+            <span className="text-[12px] text-gray-500 dark:text-gray-400 tabular-nums">
+              Showing <b className="text-gray-700 dark:text-gray-200">{rangeStart}–{rangeEnd}</b> of{" "}
+              <b className="text-gray-700 dark:text-gray-200">{total}</b> drivers
+            </span>
+            <Pagination
+              current={query.page}
+              pageSize={query.limit}
+              total={total}
+              onChange={(page, limit) =>
+                // A new page size starts over at page 1.
+                limit !== query.limit ? update({ limit }) : update({ page })
+              }
+              showSizeChanger
+              pageSizeOptions={FLEET_PAGE_SIZES}
+              size="small"
+            />
+          </div>
+        </section>
       </div>
+      <StatusChangeModal
+        open={Boolean(bulkAction)}
+        action={bulkAction}
+        drivers={selectedDrivers.map((d) => ({ id: String(d.id || rowKeyOf(d)), name: d.full_name || "Unnamed driver" }))}
+        onClose={() => setBulkAction(null)}
+        onDone={() => setSelected(new Map())}
+      />
     </div>
   );
 };

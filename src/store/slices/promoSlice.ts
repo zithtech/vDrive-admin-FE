@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface Promo {
   id: number;
@@ -42,9 +43,11 @@ export const fetchPromos = createAsyncThunk(
   "promo/fetchPromos",
   async (params: { page?: number; limit?: number } | undefined, { rejectWithValue }) => {
     try {
-      const response = await axiosIns.get("/api/promos", { params });
+      // The API returns 10 rows unless asked for more.
+      const response = await axiosIns.get("/api/promos", { params: params ?? { page: 1, limit: 500 } });
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch promos");
     }
   },
@@ -57,7 +60,8 @@ export const addPromo = createAsyncThunk(
       const response = await axiosIns.post("/api/promos", promoData);
       dispatch(fetchPromos());
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to add promo");
     }
   },
@@ -73,7 +77,8 @@ export const updatePromo = createAsyncThunk(
       const response = await axiosIns.put(`/api/promos/${id}`, promoData);
       dispatch(fetchPromos());
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update promo");
     }
   },
@@ -86,7 +91,8 @@ export const updatePromoStatus = createAsyncThunk(
       await axiosIns.patch(`/api/promos/${id}/toggle`, { is_active });
       dispatch(fetchPromos());
       return { id, is_active };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to toggle promo status");
     }
   },
@@ -99,7 +105,8 @@ export const deletePromo = createAsyncThunk(
       await axiosIns.delete(`/api/promos/${id}`);
       dispatch(fetchPromos());
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete promo");
     }
   },
@@ -115,7 +122,8 @@ export const notifyPromo = createAsyncThunk(
       const response = await axiosIns.post(`/api/promos/notify/${id}`, { target, driverId });
       dispatch(fetchPromos());
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to trigger notification");
     }
   },

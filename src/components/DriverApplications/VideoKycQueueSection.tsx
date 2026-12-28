@@ -4,7 +4,6 @@ import {
   Button,
   Tag,
   Avatar,
-  Badge,
   Tooltip,
   Input,
   Select,
@@ -25,10 +24,8 @@ import {
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import type { Driver } from "../../store/slices/driverSlice";
-import ScheduleKycAppointmentModal, {
-  type TimeSlotOption,
-  DEFAULT_TIME_SLOTS,
-} from "./ScheduleKycAppointmentModal";
+import ScheduleKycAppointmentModal from "./ScheduleKycAppointmentModal";
+import { DEFAULT_TIME_SLOTS, type TimeSlotOption } from "./kycSlots";
 import AdminAvailabilityManager from "./AdminAvailabilityManager";
 import VideoKycCallHistorySection from "./VideoKycCallHistorySection";
 import { getMediaUrl } from "../DriverDetails/DriverDetails";
@@ -506,129 +503,78 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
     },
   ];
 
+  const kycTabs: { key: typeof activeTab; label: string; icon: React.ReactNode; count?: number; urgent?: boolean }[] = [
+    { key: "queue", label: "Live queue", icon: <VideoCameraOutlined />, count: liveWaitingDrivers.length, urgent: liveWaitingDrivers.length > 0 },
+    { key: "needs_scheduling", label: `Needs scheduling (>${timeoutMins}m)`, icon: <ClockCircleOutlined />, count: needsSchedulingDrivers.length },
+    { key: "scheduled", label: "Scheduled", icon: <CalendarOutlined />, count: scheduledDrivers.length },
+    { key: "history", label: "Call history", icon: <HistoryOutlined /> },
+    { key: "availability", label: "Availability & slots", icon: <SettingOutlined /> },
+  ];
+
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700 overflow-hidden shadow-xs">
-      {/* Top Bar with Navigation Tabs */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-900/40">
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            onClick={() => setActiveTab("queue")}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeTab === "queue"
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            <VideoCameraOutlined />
-            <span>Live Waiting Queue</span>
-            <Badge
-              count={liveWaitingDrivers.length}
-              style={{
-                backgroundColor: activeTab === "queue" ? "#fff" : "#2563eb",
-                color: activeTab === "queue" ? "#2563eb" : "#fff",
-              }}
-              size="small"
-            />
-          </button>
+    <div className="vd-card flex flex-col h-full overflow-hidden">
+      {/* Tabs + tools */}
+      <div className="flex flex-wrap items-end justify-between gap-x-3 border-b border-gray-100 dark:border-gray-800 px-2">
+        <nav role="tablist" className="flex gap-1 overflow-x-auto">
+          {kycTabs.map((t) => {
+            const active = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(t.key)}
+                className={`relative inline-flex items-center gap-1.5 px-3 h-11 text-[13px] font-medium border-0 bg-transparent cursor-pointer whitespace-nowrap transition-colors ${
+                  active
+                    ? "text-brand-700 dark:text-brand-300"
+                    : "text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+                }`}
+              >
+                {t.icon}
+                {t.label}
+                {t.count !== undefined && (
+                  <span
+                    className={`text-[11px] tabular-nums px-1.5 rounded-full ${
+                      t.urgent
+                        ? "bg-sky-500 text-white animate-pulse"
+                        : active
+                          ? "bg-brand-50 text-brand-700 dark:bg-brand-500/20 dark:text-brand-300"
+                          : "bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                )}
+                {active && <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-brand-600 dark:bg-brand-300" />}
+              </button>
+            );
+          })}
+        </nav>
 
-          <button
-            onClick={() => setActiveTab("needs_scheduling")}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeTab === "needs_scheduling"
-                ? "bg-amber-600 text-white shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            <ClockCircleOutlined />
-            <span>Needs Scheduling (&gt;{timeoutMins}m)</span>
-            <Badge
-              count={needsSchedulingDrivers.length}
-              style={{
-                backgroundColor: activeTab === "needs_scheduling" ? "#fff" : "#d97706",
-                color: activeTab === "needs_scheduling" ? "#d97706" : "#fff",
-              }}
-              size="small"
-            />
-          </button>
-
-          <button
-            onClick={() => setActiveTab("scheduled")}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeTab === "scheduled"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            <CalendarOutlined />
-            <span>Scheduled Appointments</span>
-            <Badge
-              count={scheduledDrivers.length}
-              style={{
-                backgroundColor: activeTab === "scheduled" ? "#fff" : "#059669",
-                color: activeTab === "scheduled" ? "#059669" : "#fff",
-              }}
-              size="small"
-            />
-          </button>
-
-          <button
-            onClick={() => setActiveTab("history")}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeTab === "history"
-                ? "bg-slate-700 dark:bg-slate-600 text-white shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            <HistoryOutlined />
-            <span>Call History</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("availability")}
-            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-1.5 ${
-              activeTab === "availability"
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 border border-slate-200 dark:border-slate-700"
-            }`}
-          >
-            <SettingOutlined />
-            <span>Admin Availability &amp; Slots</span>
-          </button>
-        </div>
-
-        {/* Search, SLA Threshold & Refresh */}
-        {(activeTab === "queue" ||
-          activeTab === "needs_scheduling" ||
-          activeTab === "scheduled") && (
-          <div className="flex items-center gap-2 flex-wrap">
+        {(activeTab === "queue" || activeTab === "needs_scheduling" || activeTab === "scheduled") && (
+          <div className="vd-toolbar flex items-center gap-2 flex-wrap py-2 px-2">
             {activeTab !== "scheduled" && (
-              <Tooltip title="Dynamic retry / scheduling escalation thresholds">
+              <Tooltip title="Wait time before retry / move to scheduling">
                 <Select
-                  size="small"
                   value={slaPresetKey}
                   onChange={setSlaPresetKey}
-                  className="w-32"
-                  options={KYC_WAIT_PRESETS.map((p) => ({
-                    label: p.label,
-                    value: p.value,
-                  }))}
+                  className="w-36"
+                  options={KYC_WAIT_PRESETS.map((p) => ({ label: p.label, value: p.value }))}
                 />
               </Tooltip>
             )}
             <Input
-              prefix={<SearchOutlined className="text-slate-400" />}
-              placeholder="Search driver by name, phone, city..."
+              prefix={<SearchOutlined className="text-gray-400" />}
+              placeholder="Search name, phone, city…"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               allowClear
-              size="small"
-              className="w-60"
+              className="w-60 !rounded-lg"
             />
             {onRefresh && (
-              <Tooltip title="Refresh Data">
+              <Tooltip title="Refresh">
                 <Button
-                  size="small"
                   icon={<ReloadOutlined className={loading ? "animate-spin" : ""} />}
                   onClick={() => {
                     setNowMs(Date.now());
@@ -651,6 +597,12 @@ export const VideoKycQueueSection: React.FC<VideoKycQueueSectionProps> = ({
             dataSource={getActiveData()}
             rowKey={(r) => r.driver_id || r.id || String(Math.random())}
             loading={loading}
+            className="vd-table"
+            onRow={(record) => ({
+              onClick: (e) => {
+                if (!(e.target as HTMLElement).closest("button")) onViewDetails(record);
+              },
+            })}
             pagination={{
               pageSize: 10,
               showSizeChanger: true,

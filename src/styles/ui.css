@@ -1,0 +1,241 @@
+/*
+ * vDrive admin — shared UI foundation.
+ * Design tokens + reusable surface/table styles used by the redesigned screens.
+ * New screens should build on these classes and the components in src/components/ui.
+ */
+
+@theme {
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+}
+
+/* ---------- Surfaces ---------- */
+.vd-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: #f6f7f9;
+}
+html.dark .vd-page {
+  background: #0b1120;
+}
+/* Whole-page scrolling (dashboards / long forms). Tailwind's overflow-* utilities
+   can't override .vd-page because this file is unlayered, so use this modifier. */
+.vd-page.vd-page--scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.vd-page.vd-page--scroll > * {
+  flex-shrink: 0;
+}
+
+.vd-card {
+  background: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+html.dark .vd-card {
+  background: #111827;
+  border-color: #1f2937;
+  box-shadow: none;
+}
+
+/* ---------- Form controls inside toolbars ---------- */
+.vd-toolbar .ant-select-selector,
+.vd-toolbar .ant-picker {
+  border-radius: 8px !important;
+}
+html.dark .vd-toolbar .ant-select-selector,
+html.dark .vd-toolbar .ant-picker {
+  background: #0b1120 !important;
+  border-color: #1f2937 !important;
+}
+
+/* ---------- Data table ---------- */
+.vd-table,
+.vd-table .ant-spin-nested-loading,
+.vd-table .ant-spin-container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.vd-table .ant-table {
+  flex: 1;
+  background: transparent !important;
+}
+.vd-table .ant-table-thead > tr > th {
+  background: #f9fafb !important;
+  color: #6b7280 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #eef0f3 !important;
+}
+.vd-table .ant-table-thead > tr > th::before {
+  display: none !important;
+}
+.vd-table .ant-table-tbody > tr > td {
+  padding: 10px 14px !important;
+  border-bottom: 1px solid #f1f3f5 !important;
+  background: #ffffff !important;
+  transition: background 0.15s ease;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row {
+  cursor: pointer;
+}
+/* antd's hidden row that measures column widths: the cell padding above made it a blank strip. */
+.vd-table .ant-table-tbody > tr.ant-table-measure-row > td {
+  padding: 0 !important;
+  border: 0 !important;
+  height: 0 !important;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: #f8f9fc !important;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: -2px;
+}
+.vd-table .ant-table-tbody > tr.ant-table-row:focus-visible > td {
+  background: #f5f6ff !important;
+}
+.vd-table .ant-table-cell-fix-left::after,
+.vd-table .ant-table-cell-fix-right::after {
+  box-shadow: none !important;
+}
+
+html.dark .vd-table .ant-table-thead > tr > th {
+  background: #0f1729 !important;
+  color: #8b95a7 !important;
+  border-bottom-color: #1f2937 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr > td {
+  background: #111827 !important;
+  border-bottom-color: #1a2333 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:hover > td {
+  background: #162033 !important;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:focus-visible {
+  outline-color: #818cf8;
+}
+html.dark .vd-table .ant-table-tbody > tr.ant-table-row:focus-visible > td {
+  background: #1a2240 !important;
+}
+.vd-table .ant-table-placeholder > td {
+  border-bottom: none !important;
+}
+
+/* ---------- Sidebar menu ---------- */
+.vd-side-menu .ant-menu-item-selected {
+  font-weight: 600;
+}
+.vd-side-menu .ant-menu-submenu-title,
+.vd-side-menu .ant-menu-item {
+  font-size: 13px;
+}
+.vd-side-menu .ant-menu-item-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9ca3af;
+}
+
+/* Sidebar: rows, selected accent, nested items, collapsed rail */
+.vd-side-menu.ant-menu {
+  background: transparent !important;
+  font-size: 13px;
+}
+.vd-side-menu .ant-menu-item,
+.vd-side-menu .ant-menu-submenu-title {
+  height: 36px !important;
+  line-height: 36px !important;
+  margin-block: 2px !important;
+  font-weight: 500;
+}
+.vd-side-menu .ant-menu-item .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #9ca3af;
+  transition: color 0.15s;
+}
+.vd-side-menu .ant-menu-item:hover .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+  color: #4b5563;
+}
+.vd-side-menu .ant-menu-item-selected {
+  position: relative;
+}
+.vd-side-menu .ant-menu-item-selected .ant-menu-item-icon,
+.vd-side-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #2563eb !important;
+}
+.vd-side-menu .ant-menu-item-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: #2563eb;
+}
+.vd-side-menu .ant-menu-sub.ant-menu-inline {
+  background: transparent !important;
+}
+.vd-side-menu .ant-menu-sub .ant-menu-item {
+  height: 32px !important;
+  line-height: 32px !important;
+  font-size: 12.5px;
+}
+.vd-side-menu .ant-menu-sub .ant-menu-item-selected::before {
+  display: none;
+}
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-item,
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-submenu > .ant-menu-submenu-title {
+  padding-inline: calc(50% - 8px - 10px) !important;
+}
+.vd-side-menu.ant-menu-inline-collapsed > .ant-menu-item-selected::before {
+  display: none;
+}
+html.dark .vd-side-menu .ant-menu-item .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #6b7280;
+}
+html.dark .vd-side-menu .ant-menu-item:hover .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-title:hover .ant-menu-item-icon {
+  color: #d1d5db;
+}
+html.dark .vd-side-menu .ant-menu-item-selected .ant-menu-item-icon,
+html.dark .vd-side-menu .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-item-icon {
+  color: #93c5fd !important;
+}
+html.dark .vd-side-menu .ant-menu-item-selected::before {
+  background: #93c5fd;
+}
+
+/* Hide scrollbar on horizontal nav strips */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile nav drawer */
+html.dark .vd-nav-drawer .ant-drawer-content {
+  background: #111827;
+}

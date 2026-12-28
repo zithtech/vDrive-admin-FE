@@ -1,277 +1,342 @@
-import {
-  SearchOutlined,
-  EyeOutlined,
-  StopOutlined,
-  ClockCircleOutlined,
-  EllipsisOutlined,
-  UserOutlined,
-  CopyOutlined,
-} from "@ant-design/icons";
-import type { InputRef, TableColumnsType, TableColumnType } from "antd";
-import {
-  Button,
-  Input,
-  Space,
-  Table,
-  Tag,
-  Dropdown,
-  Avatar,
-  Popover,
-  Typography,
-  Tooltip,
-  // Pagination,
-  // Divider,
-  message,
-} from "antd";
-import type { FilterDropdownProps } from "antd/es/table/interface";
-import Highlighter from "react-highlight-words";
-const { Text } = Typography;
-import { useMemo, useRef, useState } from "react";
-import { format } from "date-fns-tz";
+import React, { useMemo, useRef } from "react";
+import { Avatar, Button, Dropdown, Popover, Table, Tooltip, message } from "antd";
+import type { TableColumnsType, TableProps } from "antd";
+import type { SortOrder } from "antd/es/table/interface";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import { Link } from "react-router-dom";
+import { Ban, Car, CheckCircle2, Copy, Expand, Eye, MoreHorizontal, PauseCircle, Phone, PowerOff, Star, TriangleAlert } from "lucide-react";
 import { useGetHeight } from "../../utilities/customheightWidth";
-import { useLocation } from "react-router-dom";
-import { useEffect } from "react";
 import type { Customer } from "../../pages/Customers";
-import CustomerDetails from "../CustomerDetails/CustomerDetails";
+import type { RiderSort } from "../../api/riderListApi";
+import { Badge, EmptyState, type Tone } from "../ui";
+import { formatStatusLabel } from "../../utils/driverStatus";
+import { getMediaUrl } from "../../utils/mediaUrl";
+import { ALWAYS_VISIBLE_RIDER_COLUMNS, type RiderColumnKey } from "./riderColumns";
+import { actionsFor, RIDER_ACTIONS, type RiderAction } from "../Customers/riderActions";
+import { actionable, worstSeverity } from "../../utils/compliance";
+import { riderIssueText } from "../../utils/riderIssues";
 
-import { useHasPermission } from "../../hooks/usePermission";
+const ACTION_ICON: Record<RiderAction, React.ReactNode> = {
+  activate: <CheckCircle2 size={14} />,
+  deactivate: <PowerOff size={14} />,
+  suspend: <PauseCircle size={14} />,
+  block: <Ban size={14} />,
+};
+
+dayjs.extend(relativeTime);
+
+const STATUS_TONE: Record<string, Tone> = {
+  active: "green",
+  inactive: "gray",
+  suspended: "amber",
+  blocked: "red",
+  pending_verification: "brand",
+};
+
+/** Table column key → the server's sort key. */
+const SERVER_SORT_KEYS: Record<string, RiderSort> = {
+  rider: "name",
+  status: "status",
+  trips: "trips",
+  cancel_rate: "cancel_rate",
+  rating: "rating",
+  spent: "spent",
+  wallet: "wallet",
+  last_ride: "last_ride",
+  last_booking: "last_booking",
+  joined: "joined",
+};
+
+/** "DAY_HALT" → "Day halt". */
+const tripStatusLabel = (s?: string | null) =>
+  s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ") : "In progress";
+
+const when = (d?: string | null, empty = "Never") =>
+  d ? (
+    <Tooltip title={dayjs(d).format("DD MMM YYYY, h:mm A")}>
+      <span className="text-[13px] text-gray-700 dark:text-gray-200">{dayjs(d).fromNow()}</span>
+    </Tooltip>
+  ) : (
+    <span className="text-[12px] text-gray-400">{empty}</span>
+  );
+
+const inr = (n?: number | null) =>
+  `₹${Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+const copy = (text: string, what: string) => {
+  navigator.clipboard.writeText(text);
+  message.success(`${what} copied`);
+};
 
 interface CustomerTableProps {
   data: Customer[];
-  isSuperAdmin?: boolean;
-  currentPage: number;
-  pageSize: number;
-  onPageChange: (page: number, size: number) => void;
+  /** drawer: quick look; page: the full profile; tab: the full profile in a new tab (Ctrl/⌘-click). */
+  onOpen: (rider: Customer, mode?: "drawer" | "page" | "tab") => void;
+  /** Optional columns to show; the rider name and actions always show. */
+  visibleColumns: RiderColumnKey[];
+  /** Row status actions; left out when the admin can't change riders. */
+  onAction?: (rider: Customer, action: RiderAction) => void;
+  /** Checkbox selection for bulk actions; left out when the admin can't change riders. */
+  selection?: { keys: string[]; onChange: (keys: string[], rows: (Customer | undefined)[]) => void };
+  serverSort: { sort: RiderSort; order: "asc" | "desc"; onChange: (sort: RiderSort, order: "asc" | "desc") => void };
+  emptyDescription?: string;
 }
 
-type DataIndex = keyof Customer;
-
-const CustomerTable = ({ data, isSuperAdmin = false, currentPage, pageSize, onPageChange }: CustomerTableProps) => {
-  const canUpdateCustomer = useHasPermission("customers", "update");
+/** One server page of riders. Sorting is done by the server; paging is the page's footer. */
+const CustomerTable = ({ data, onOpen, visibleColumns, onAction, selection, serverSort, emptyDescription }: CustomerTableProps) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const tableHeight = useGetHeight(contentRef);
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [searchText, setSearchText] = useState("");
-  const [searchedColumn, setSearchedColumn] = useState("");
-  const searchInput = useRef<InputRef>(null);
-  const location = useLocation();
 
-  useEffect(() => {
-    if (location.state?.openCustomerDrawer && data.length > 0) {
-      const targetCustomerId = location.state.openCustomerDrawer;
-      const foundCustomer = data.find(
-        (c) => String(c.id || (c as any).customer_id || "") === String(targetCustomerId)
-      );
-
-      if (foundCustomer) {
-        setSelectedCustomer(foundCustomer);
-        setDrawerOpen(true);
-      }
-    }
-  }, [location.state, data]);
-
-  const openDrawer = (customer: Customer) => {
-    setSelectedCustomer(customer);
-    setDrawerOpen(true);
-  };
-
-  const handleSearch = (
-    selectedKeys: string[],
-    confirm: FilterDropdownProps["confirm"],
-    dataIndex: DataIndex,
-  ) => {
-    confirm();
-    setSearchText(selectedKeys[0]);
-    setSearchedColumn(dataIndex as string);
-  };
-
-  const handleReset = (clearFilters: () => void, confirm: FilterDropdownProps["confirm"]) => {
-    clearFilters();
-    setSearchText("");
-    confirm();
-  };
-
-  const getColumnSearchProps = (dataIndex: DataIndex): TableColumnType<Customer> => ({
-    filterDropdown: ({ setSelectedKeys, selectedKeys, confirm, clearFilters }) => (
-      <div style={{ padding: 8 }} onKeyDown={(e) => e.stopPropagation()}>
-        <Input
-          ref={searchInput}
-          placeholder={`Search ${String(dataIndex)}`}
-          value={selectedKeys[0]}
-          onChange={(e) => setSelectedKeys(e.target.value ? [e.target.value] : [])}
-          onPressEnter={() => handleSearch(selectedKeys as string[], confirm, dataIndex)}
-          style={{ marginBottom: 8, display: "block" }}
-        />
-        <Space>
-          <Button
-            type="primary"
-            onClick={() => handleSearch(selectedKeys as string[], confirm, dataIndex)}
-            icon={<SearchOutlined />}
-            size="small"
-            style={{ width: 90 }}
-          >
-            Search
-          </Button>
-          <Button
-            type="link"
-            onClick={() => clearFilters && handleReset(clearFilters, confirm)}
-            size="small"
-            style={{ width: 90 }}
-          >
-            Reset
-          </Button>
-        </Space>
-      </div>
-    ),
-    filterIcon: (filtered: boolean) => (
-      <SearchOutlined style={{ color: filtered ? "#1677ff" : undefined }} />
-    ),
-    onFilter: (value, record) => {
-      const cellValue = record[dataIndex];
-      return cellValue
-        ? cellValue
-          .toString()
-          .toLowerCase()
-          .includes((value as string).toLowerCase())
-        : false;
-    },
-    filterDropdownProps: {
-      onOpenChange(open) {
-        if (open) {
-          setTimeout(() => searchInput.current?.select(), 100);
-        }
-      },
-    },
-    render: (text) =>
-      searchedColumn === dataIndex ? (
-        <Highlighter
-          highlightStyle={{ backgroundColor: "#ffc069", padding: 0 }}
-          searchWords={[searchText]}
-          autoEscape
-          textToHighlight={text ? text.toString() : ""}
-        />
-      ) : (
-        text
-      ),
-  });
-
-  const columns: TableColumnsType<Customer> = useMemo(
-    () => [
+  const columns: TableColumnsType<Customer> = useMemo(() => {
+    const cols: TableColumnsType<Customer> = [
       {
         title: "Rider",
-        dataIndex: "full_name",
-        key: "customer",
-        width: 200,
-        sorter: (a: Customer, b: Customer) => a.full_name.localeCompare(b.full_name),
-        ...getColumnSearchProps("full_name"),
-        render: (_, record) => (
-          <div className="customer-avatar-wrapper">
-            <Avatar
-              icon={<UserOutlined />}
-              size={32}
-              className="customer-avatar"
-            >
-              {record.full_name?.charAt(0)}
-            </Avatar>
-            <div className="customer-name-wrapper">
-              <Text className="customer-name-text">
-                {record.full_name}
-              </Text>
-              <div className="customer-id-wrapper group/copy">
-                <Text className="customer-id-text">
-                  {record.user_code || "VDU-NEW"}
-                </Text>
-                <Tooltip title="Copy ID">
-                  <CopyOutlined
-                    className="customer-copy-icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigator.clipboard.writeText(record.user_code || "");
-                      message.success({
-                        content: "Rider ID copied",
-                        className: "premium-message",
-                        icon: <CopyOutlined className="text-indigo-500" />,
-                      });
-                    }}
-                  />
-                </Tooltip>
+        key: "rider",
+        width: 230,
+        fixed: "left",
+        render: (_, r) => {
+          const photo = getMediaUrl(r.profile_url);
+          return (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="relative shrink-0">
+                <Avatar
+                  size={34}
+                  src={photo || undefined}
+                  className="!bg-brand-50 !text-brand-700 dark:!bg-brand-500/15 dark:!text-brand-300 font-semibold"
+                >
+                  {r.full_name?.charAt(0)?.toUpperCase() || "R"}
+                </Avatar>
+              </div>
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-gray-900 dark:text-gray-50 flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{r.full_name || "Unnamed rider"}</span>
+                  {(() => {
+                    const issues = actionable(r.issues);
+                    if (!issues.length) return null;
+                    const critical = worstSeverity(issues) === "critical";
+                    return (
+                      <Tooltip
+                        title={
+                          <ul className="m-0 pl-4 text-[12px]">
+                            {issues.slice(0, 6).map((i) => (
+                              <li key={i.code}>{riderIssueText(i)}</li>
+                            ))}
+                            {issues.length > 6 && <li>and {issues.length - 6} more</li>}
+                          </ul>
+                        }
+                      >
+                        <span
+                          role="img"
+                          aria-label={`Needs attention: ${issues.length} issue${issues.length === 1 ? "" : "s"}`}
+                          className={`inline-flex items-center gap-0.5 shrink-0 text-[11px] font-semibold tabular-nums ${critical ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"}`}
+                        >
+                          <TriangleAlert size={13} />
+                          {issues.length}
+                        </span>
+                      </Tooltip>
+                    );
+                  })()}
+                </div>
+                <div className="flex items-center gap-1.5 text-[12px] text-gray-500 dark:text-gray-400">
+                  <span className="font-mono">{r.user_code || "—"}</span>
+                  {r.user_code && (
+                    <Tooltip title="Copy rider ID">
+                      <button
+                        type="button"
+                        aria-label="Copy rider ID"
+                        className="vd-copy p-0 border-0 bg-transparent cursor-pointer text-gray-400 hover:text-brand-600"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          copy(r.user_code || "", "Rider ID");
+                        }}
+                      >
+                        <Copy size={11} />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        ),
+          );
+        },
+      },
+      {
+        title: "Status",
+        key: "status",
+        width: 150,
+        render: (_, r) => {
+          const badge = (
+            <Badge tone={STATUS_TONE[r.status] ?? "gray"} dot>
+              {formatStatusLabel(r.status)}
+            </Badge>
+          );
+          return (
+            <div className="flex flex-col items-start gap-1">
+              {r.status_note && r.status !== "active" ? (
+                <Tooltip title={<>Reason: {r.status_note}</>}>
+                  <span tabIndex={0} aria-label={`${formatStatusLabel(r.status)}. Reason: ${r.status_note}`}>
+                    {badge}
+                  </span>
+                </Tooltip>
+              ) : (
+                badge
+              )}
+              {r.on_trip &&
+                (r.current_trip_id ? (
+                  <Tooltip
+                    title={
+                      <>
+                        {r.current_trip_code || "Trip"} · {tripStatusLabel(r.current_trip_status)}
+                        <br />
+                        {r.current_trip_driver ? `Driver: ${r.current_trip_driver}` : "No driver assigned"}
+                      </>
+                    }
+                  >
+                    <Link
+                      to={`/TripDetails?selected=${encodeURIComponent(r.current_trip_id)}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="vd-copy inline-flex items-center gap-1 text-[11px] font-medium text-sky-700! dark:text-sky-300! hover:underline"
+                    >
+                      <Car size={12} /> On a trip · {tripStatusLabel(r.current_trip_status)}
+                    </Link>
+                  </Tooltip>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                    <Car size={12} /> On a trip
+                  </span>
+                ))}
+            </div>
+          );
+        },
       },
       {
         title: "Contact",
         key: "contact",
-        width: 160,
-        render: (_, record) => (
-          <div className="customer-contact-wrapper">
-            <Text className="customer-phone-text">
-              {record.phone_number}
-            </Text>
-            <div className="customer-contact-separator" />
-            <Text className="customer-email-text">
-              {record.email}
-            </Text>
+        width: 200,
+        render: (_, r) => (
+          <div className="min-w-0">
+            <div className="text-[13px] text-gray-800 dark:text-gray-100 tabular-nums">{r.phone_number || "—"}</div>
+            <div className="text-[12px] text-gray-400 truncate">{r.email || ""}</div>
           </div>
         ),
       },
       {
-        title: "Emergency Contacts",
-        key: "emergency_contacts",
-        width: 180,
-        render: (_, record) => {
-          const contacts = record.emergency_contacts || [];
-          if (contacts.length === 0) {
-            return (
-              <span className="customer-no-contacts">
-                No contacts registered
-              </span>
-            );
-          }
-
-          const firstContact = contacts[0];
-          const othersCount = contacts.length - 1;
-
-          const popoverContent = (
-            <div className="customer-popover-wrapper">
-              {contacts.map((contact, index) => (
-                <div
-                  key={index}
-                  className="customer-popover-item"
-                >
-                  <span className="customer-popover-name">
-                    {contact.name}
-                  </span>
-                  <span className="customer-popover-phone">
-                    {contact.phone}
-                  </span>
-                </div>
-              ))}
+        title: "Trips",
+        key: "trips",
+        width: 120,
+        render: (_, r) => (
+          <div className="tabular-nums">
+            <div className="text-[13px] font-semibold text-gray-900 dark:text-gray-50">{r.completed_trips ?? 0}</div>
+            <div className="text-[11px] text-gray-400">
+              of {r.booked_trips ?? 0} booking{r.booked_trips === 1 ? "" : "s"}
             </div>
-          );
-
-          return (
-            <div className="customer-emergency-wrapper">
-              <div className="customer-emergency-info">
-                <span className="customer-emergency-name">
-                  {firstContact.name}
-                </span>
-                <span className="customer-emergency-phone">
-                  {firstContact.phone}
-                </span>
+          </div>
+        ),
+      },
+      {
+        title: "Cancel rate",
+        key: "cancel_rate",
+        width: 130,
+        render: (_, r) =>
+          r.cancel_rate === null || r.cancel_rate === undefined ? (
+            <span className="text-[12px] text-gray-400">No bookings</span>
+          ) : (
+            <Tooltip title={`${r.rider_cancellations ?? 0} of ${r.booked_trips ?? 0} bookings cancelled by the rider`}>
+              <div className="tabular-nums">
+                <div className="text-[13px] font-semibold text-gray-900 dark:text-gray-50">
+                  {Math.round(r.cancel_rate * 100)}%
+                </div>
+                <div className="text-[11px] text-gray-400">{r.rider_cancellations ?? 0} cancelled</div>
               </div>
-              {othersCount > 0 && (
+            </Tooltip>
+          ),
+      },
+      {
+        title: "Rating",
+        key: "rating",
+        width: 110,
+        render: (_, r) =>
+          r.rating === null || r.rating === undefined ? (
+            <span className="text-[12px] text-gray-400">Not rated</span>
+          ) : (
+            <Tooltip title={`Average from ${r.rated_trips ?? 0} driver rating${r.rated_trips === 1 ? "" : "s"}`}>
+              <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-gray-900 dark:text-gray-50 tabular-nums">
+                <Star size={13} className="text-amber-400 fill-amber-400" />
+                {r.rating.toFixed(1)}
+              </span>
+            </Tooltip>
+          ),
+      },
+      {
+        title: "Spent",
+        key: "spent",
+        width: 120,
+        align: "right",
+        render: (_, r) => <span className="text-[13px] tabular-nums text-gray-800 dark:text-gray-100">{inr(r.total_spent)}</span>,
+      },
+      {
+        title: "Wallet",
+        key: "wallet",
+        width: 110,
+        align: "right",
+        render: (_, r) => (
+          <span
+            className={`text-[13px] tabular-nums ${
+              (r.wallet_balance ?? 0) < 0 ? "text-red-600 dark:text-red-400 font-semibold" : "text-gray-800 dark:text-gray-100"
+            }`}
+          >
+            {inr(r.wallet_balance)}
+          </span>
+        ),
+      },
+      {
+        title: "Last ride",
+        key: "last_ride",
+        width: 130,
+        render: (_, r) => when(r.last_ride_at),
+      },
+      {
+        title: "Last booking",
+        key: "last_booking",
+        width: 130,
+        render: (_, r) => when(r.last_booking_at),
+      },
+      {
+        title: "Emergency contacts",
+        key: "emergency",
+        width: 180,
+        render: (_, r) => {
+          const contacts = r.emergency_contacts || [];
+          if (!contacts.length) return <span className="text-[12px] text-gray-400">None</span>;
+          const [first, ...rest] = contacts;
+          return (
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="min-w-0">
+                <div className="text-[13px] text-gray-800 dark:text-gray-100 truncate">{first.name}</div>
+                <div className="text-[11px] text-gray-400 tabular-nums">{first.phone}</div>
+              </div>
+              {rest.length > 0 && (
                 <Popover
-                  content={popoverContent}
-                  title={<span className="customer-popover-title-text">Emergency Contacts</span>}
                   trigger="click"
-                  placement="topRight"
+                  title="Emergency contacts"
+                  content={
+                    <ul className="m-0 p-0 list-none space-y-1.5">
+                      {contacts.map((c, i) => (
+                        <li key={i} className="text-[13px]">
+                          <b>{c.name}</b> <span className="text-gray-500 tabular-nums">{c.phone}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  }
                 >
-                  <Tag className="customer-emergency-tag">
-                    +{othersCount}
-                  </Tag>
+                  <button
+                    type="button"
+                    onClick={(e) => e.stopPropagation()}
+                    className="vd-copy shrink-0 px-2 rounded-full border-0 cursor-pointer text-[11px] font-semibold bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300"
+                  >
+                    +{rest.length}
+                  </button>
                 </Popover>
               )}
             </div>
@@ -279,281 +344,152 @@ const CustomerTable = ({ data, isSuperAdmin = false, currentPage, pageSize, onPa
         },
       },
       {
-        title: "Status",
-        dataIndex: "status",
-        width: 120,
-        key: "status",
-        sorter: (a: Customer, b: Customer) => a.status.localeCompare(b.status),
-        render: (status: string) => {
-          let colorClass = "text-emerald-600 bg-emerald-50 border-emerald-200 dark:text-emerald-400 dark:bg-emerald-500/10 dark:border-emerald-500/20"; // active
-          if (status === "inactive")
-            colorClass = "text-amber-600 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-500/10 dark:border-amber-500/20";
-          if (status === "suspended" || status === "blocked")
-            colorClass = "text-rose-600 bg-rose-50 border-rose-200 dark:text-rose-400 dark:bg-rose-500/10 dark:border-rose-500/20";
-
-          return (
-            <Tag
-              className={`customer-status-tag border ${colorClass}`}
-            >
-              {status}
-            </Tag>
-          );
-        },
-      },
-      {
-        title: "Updated At",
-        dataIndex: "updated_at",
-        width: 180,
-        key: "updated_at",
-        render: (text: string) => (
-          <div className="customer-updated-wrapper">
-            <Text className="customer-updated-date">
-              {text ? format(new Date(text), "MMM dd, yyyy") : "-"}
-            </Text>
-            <div className="customer-contact-separator" />
-            <Text className="customer-updated-time">
-              {text ? format(new Date(text), "hh:mm a") : "-"}
-            </Text>
+        title: "Referrals",
+        key: "referrals",
+        width: 130,
+        render: (_, r) => (
+          <div>
+            <div className="text-[13px] font-semibold tabular-nums text-gray-900 dark:text-gray-50">{r.referral_count ?? 0}</div>
+            {r.referral_code && <div className="text-[11px] font-mono text-gray-400">{r.referral_code}</div>}
           </div>
         ),
-        sorter: (a: Customer, b: Customer) => {
-          const timeA = a.updated_at ? new Date(a.updated_at).getTime() : 0;
-          const timeB = b.updated_at ? new Date(b.updated_at).getTime() : 0;
-          return timeA - timeB;
-        },
       },
       {
-        title: "Action",
-        key: "action",
-        fixed: "right",
-        width: 80,
-        render: (_, record) => {
-          const menuItems = [
-            {
-              key: "view",
-              icon: <EyeOutlined className="customer-menu-icon" size={12} />,
-              label: <span className="customer-menu-label">View Details</span>,
-            },
-            ...(canUpdateCustomer
-              ? [
-                {
-                  key: "block",
-                  icon: <StopOutlined />,
-                  label: <span className="customer-menu-label-bold">Block Customer</span>,
-                  danger: true,
-                },
-                {
-                  key: "suspend",
-                  icon: <ClockCircleOutlined className="customer-menu-icon-suspend" />,
-                  label: <span className="customer-menu-label-suspend">Suspend Customer</span>,
-                },
-              ]
-              : []),
-          ];
-          return (
-            <Space className="customer-action">
-              <Tooltip title="View Details">
-                <Button
-                  type="text"
-                  className="customer-action-view"
-                  icon={<EyeOutlined />}
-                  onClick={() => openDrawer(record)}
-                />
-              </Tooltip>
-              <Dropdown menu={{ items: menuItems }} trigger={["click"]} placement="bottomRight">
-                <Button
-                  type="text"
-                  className="customer-action-ellipsis"
-                  icon={<EllipsisOutlined />}
-                />
-              </Dropdown>
-            </Space>
-          );
-        },
+        title: "Gender",
+        key: "gender",
+        width: 100,
+        render: (_, r) => (
+          <span className="text-[13px] text-gray-700 dark:text-gray-200">{r.gender ? formatStatusLabel(r.gender) : "—"}</span>
+        ),
       },
-    ],
-    [searchText, searchedColumn],
-  );
+      {
+        title: "Joined",
+        key: "joined",
+        width: 120,
+        render: (_, r) => (
+          <span className="text-[13px] text-gray-700 dark:text-gray-200">
+            {r.created_at ? dayjs(r.created_at).format("DD MMM YYYY") : "—"}
+          </span>
+        ),
+      },
+      {
+        title: "",
+        key: "actions",
+        width: 56,
+        fixed: "right",
+        render: (_, r) => (
+          <Dropdown
+            trigger={["click"]}
+            placement="bottomRight"
+            menu={{
+              items: [
+                { key: "view", icon: <Eye size={14} />, label: "Quick view", onClick: () => onOpen(r) },
+                { key: "profile", icon: <Expand size={14} />, label: "Open full profile", onClick: () => onOpen(r, "page") },
+                ...(r.phone_number
+                  ? [{ key: "phone", icon: <Phone size={14} />, label: "Copy phone number", onClick: () => copy(r.phone_number, "Phone number") }]
+                  : []),
+                ...(onAction
+                  ? [
+                      { type: "divider" as const },
+                      ...actionsFor(r.status).map((a) => ({
+                        key: a,
+                        icon: ACTION_ICON[a],
+                        label: RIDER_ACTIONS[a].title,
+                        danger: a === "block",
+                        style: a === "suspend" ? { color: "#d97706" } : undefined,
+                        onClick: () => onAction(r, a),
+                      })),
+                    ]
+                  : []),
+              ],
+            }}
+          >
+            <Button
+              type="text"
+              aria-label={`Actions for ${r.full_name || "rider"}`}
+              icon={<MoreHorizontal size={16} />}
+              onClick={(e) => e.stopPropagation()}
+            />
+          </Dropdown>
+        ),
+      },
+    ];
+
+    const shown = new Set<string>([...ALWAYS_VISIBLE_RIDER_COLUMNS, ...visibleColumns]);
+    return cols.filter((col) => shown.has(String(col.key))).map((col) => {
+      const sortKey = col.key ? SERVER_SORT_KEYS[String(col.key)] : undefined;
+      if (!sortKey) return col;
+      const sortOrder: SortOrder =
+        serverSort.sort === sortKey ? (serverSort.order === "asc" ? "ascend" : "descend") : null;
+      // Never back to "unsorted": the server always sorts by something.
+      return { ...col, sorter: true, sortOrder, sortDirections: ["ascend", "descend", "ascend"] as SortOrder[] };
+    });
+  }, [onOpen, onAction, visibleColumns, serverSort.sort, serverSort.order]);
+
+  const scrollX = columns.reduce((sum, c) => sum + (Number(c.width) || 120), 0) + (selection ? 44 : 0);
+
+  const handleTableChange: TableProps<Customer>["onChange"] = (_p, _f, sorter, extra) => {
+    if (extra.action !== "sort" || Array.isArray(sorter)) return;
+    const sortKey = sorter.columnKey ? SERVER_SORT_KEYS[String(sorter.columnKey)] : undefined;
+    if (!sortKey) return;
+    serverSort.onChange(sortKey, sorter.order === "ascend" ? "asc" : "desc");
+  };
 
   return (
-    <>
-      <style>
-        {`
-                    .premium-table-flat .ant-table-thead > tr > th {
-                        background: #f8fafc !important;
-                        color: #64748b !important;
-                        font-weight: 700 !important;
-                        text-transform: uppercase !important;
-                        font-size: 10px !important;
-                        letter-spacing: 0.05em !important;
-                        border-bottom: 1px solid #f1f5f9 !important;
-                        border-top: 1px solid #f1f5f9 !important;
-                        padding: 10px 12px !important;
-                    }
-                    .premium-table-flat .ant-table-thead > tr > th::before {
-                        display: block !important;
-                        background-color: #e2e8f0 !important;
-                        width: 1px !important;
-                        height: 1.4em !important;
-                        top: 50% !important;
-                        transform: translateY(-50%) !important;
-                    }
-                    .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-                        padding: 4px 12px !important;
-                        border-bottom: 1px solid #f8fafc !important;
-                    }
-                    .dark .premium-table-flat .ant-table-thead > tr > th {
-                        background: #0f172a !important;
-                        color: #94a3b8 !important;
-                        border-bottom: 1px solid #1e293b !important;
-                    }
-                    .dark .premium-table-flat .ant-table-tbody > tr:not(.ant-table-measure-row) > td {
-                        border-bottom: 1px solid #1e293b !important;
-                        color: #f1f5f9 !important;
-                        background: #0f172a !important;
-                    }
-                    .dark .premium-table-flat .ant-table-cell-fix-left,
-                    .dark .premium-table-flat .ant-table-cell-fix-right {
-                        background: #0f172a !important;
-                    }
-                    .dark .premium-table-flat .ant-table-row:hover > td,
-                    .dark .premium-table-flat .ant-table-row:hover > td.ant-table-cell-fix-left,
-                    .dark .premium-table-flat .ant-table-row:hover > td.ant-table-cell-fix-right {
-                        background: #1e293b !important;
-                    }
-                    .premium-table-flat .ant-table-row {
-                        cursor: pointer;
-                        transition: all 0.2s ease;
-                    }
-                    .premium-table-flat.ant-table-wrapper,
-                    .premium-table-flat .ant-spin-nested-loading,
-                    .premium-table-flat .ant-spin-container {
-                        height: 100%;
-                        display: flex;
-                        flex-direction: column;
-                    }
-                    .premium-table-flat .ant-table {
-                        flex: 1;
-                        background: transparent !important;
-                    }
-                    .premium-table-flat .ant-table-container {
-                        height: 100%;
-                        overflow: hidden;
-                    }
-                    .premium-table-flat .ant-pagination {
-                        display: none !important;
-                    }
-                    .customer-avatar-wrapper { display: flex; align-items: center; gap: 0.5rem; }
-                    .customer-avatar { border: 2px solid white; flex-shrink: 0; background: linear-gradient(135deg, #60a5fa 0%, #2563eb 100%); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2); color: white; }
-                    .dark .customer-avatar { border-color: transparent; }
-                    .customer-name-wrapper { display: flex; flex-direction: column; justify-content: center; gap: 0.125rem; }
-                    .customer-name-text { font-weight: 800; color: #1e293b; letter-spacing: -0.025em; font-size: 13px; line-height: 1; }
-                    .dark .customer-name-text { color: #f1f5f9; }
-                    .customer-id-wrapper { display: flex; align-items: center; gap: 0.375rem; }
-                    .customer-id-text { font-size: 11px; font-weight: 700;  letter-spacing: -0.025em; font-family: monospace; line-height: 1; color: #6b7280; }
-                    .dark .customer-id-text { color: #94a3b8; }
-                    .customer-contact-wrapper, .customer-updated-wrapper { display: flex; flex-direction: column; gap: 0.125rem; }
-                    .customer-phone-text { font-size: 13px; font-weight: 600; color: #475569; }
-                    .dark .customer-phone-text { color: #cbd5e1; }
-                    .customer-contact-separator { display: none; }
-                    .customer-email-text { font-size: 12px; font-weight: 900; color: #94a3b8; }
-                    .dark .customer-email-text { color: #64748b; }
-                    .customer-no-contacts { color: #9ca3af; font-size: 12px; font-style: italic; font-weight: 500; }
-                    .customer-status-tag { margin: 0; border-radius: 6px; padding: 2px 6px; font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: 0.025em; display: inline-block; text-align: center; border-width: 1px; }
-                    .customer-popover-wrapper { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.25rem; }
-                    .customer-popover-item { display: flex; flex-direction: column; border-bottom: 1px solid #f3f4f6; padding-bottom: 0.5rem; }
-                    .customer-popover-item:last-child { border-bottom: 0; padding-bottom: 0; }
-                    .dark .customer-popover-item { border-color: #334155; }
-                    .customer-popover-name { font-weight: 700; font-size: 13px; color: #1f2937; }
-                    .dark .customer-popover-name { color: #e2e8f0; }
-                    .customer-popover-phone { font-size: 12px; font-weight: 600; color: #6b7280; }
-                    .dark .customer-popover-phone { color: #94a3b8; }
-                    .customer-emergency-wrapper { display: flex; align-items: center; gap: 0.5rem; }
-                    .customer-emergency-info { display: flex; flex-direction: column; }
-                    .customer-emergency-name { font-size: 13px; font-weight: 700; color: #374151; line-height: 1.25; }
-                    .dark .customer-emergency-name { color: #cbd5e1; }
-                    .customer-emergency-phone { font-size: 12px; font-weight: 600; color: #9ca3af; }
-                    .dark .customer-emergency-phone { color: #64748b; }
-                    .customer-emergency-tag { cursor: pointer; transition: transform 0.15s; font-size: 11px; font-weight: 700; margin: 0; border: none; border-radius: 9999px; padding-left: 0.5rem; padding-right: 0.5rem; background-color: #eff6ff; color: #2563eb; }
-                    .customer-emergency-tag:hover { transform: scale(1.05); }
-                    .customer-status-tag { margin: 0; border-radius: 6px; padding: 2px 6px; font-weight: 700; font-size: 11px; border-width: 1px; text-transform: uppercase; letter-spacing: 0.025em; }
-                    .customer-updated-date { font-size: 13px; font-weight: 700; color: #1e293b; text-transform: Capitalize; letter-spacing: -0.025em; }
-                    .dark .customer-updated-date { color: #e2e8f0; }
-                    .customer-updated-time { font-size: 12px; font-weight: 700; color: #818cf8; text-transform: uppercase; letter-spacing: 0.1em; }
-                    .dark .customer-updated-time { color: #a5b4fc; }
-                    .customer-action-view { color: #2563eb; transition: background-color 0.15s, color 0.15s; }
-                    .dark .customer-action-view { color: #60a5fa; }
-                    .customer-action-view:hover { background-color: #eff6ff; }
-                    .dark .customer-action-view:hover { background-color: rgba(30, 58, 138, 0.5); }
-                    .customer-action-ellipsis { color: #9ca3af; font-size: 18px; }
-                    .dark .customer-action-ellipsis { color: #64748b; }
-                    .customer-action-ellipsis:hover { color: #4b5563; }
-                    .dark .customer-action-ellipsis:hover { color: #f1f5f9; }
-                    .customer-table-container { flex-grow: 1; background-color: white; border-radius: 6px; border: 1px solid #f1f5f9; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); overflow: hidden; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0.5rem; }
-                    .dark .customer-table-container { background-color: #0f172a; border-color: #334155; }
-                    .customer-row-even { background-color: rgba(248, 250, 252, 0.5); transition: background-color 0.15s; }
-                    .dark .customer-row-even { background-color: #0f172a; }
-                    .customer-row-even:hover { background-color: rgba(238, 242, 255, 0.3) !important; }
-                    .dark .customer-row-even:hover { background-color: #1e293b !important; }
-                    .customer-row-odd { background-color: white; transition: background-color 0.15s; }
-                    .dark .customer-row-odd { background-color: #0f172a; }
-                    .customer-row-odd:hover { background-color: rgba(238, 242, 255, 0.3) !important; }
-                    .dark .customer-row-odd:hover { background-color: #1e293b !important; }
-                    .customer-menu-icon { color: #9ca3af; }
-                    .customer-menu-label { font-weight: 700; color: #374151; }
-                    .dark .customer-menu-label { color: #f1f5f9; }
-                    .customer-menu-label-bold { font-weight: 700; }
-                    .customer-menu-icon-suspend { color: #fb923c; }
-                    .customer-menu-label-suspend { font-weight: 700; color: #ea580c; }
-                    .customer-popover-title-text { font-weight: 700; }
-                `}
-      </style>
-      <div
-        ref={contentRef}
-        className="customer-table-container h-full w-full"
-      >
-        <Table
-          key={tableHeight}
-          columns={columns}
-          dataSource={data}
-          rowKey="id"
-          pagination={{
-            current: currentPage,
-            pageSize: pageSize,
-            total: data.length,
-            position: ["none"],
-            onChange: onPageChange,
-          }}
-          showSorterTooltip={false}
-          tableLayout="fixed"
-          size="small"
-          scroll={{ y: tableHeight ? Math.max(0, Math.floor(tableHeight)) : undefined, x: 1200 }}
-          sticky={true}
-          className="premium-table-flat"
-          rowClassName={(_, index) =>
-            (index || 0) % 2 === 0
-              ? "customer-row-even"
-              : "customer-row-odd"
-          }
-          onRow={(record) => ({
-            onClick: (event) => {
-              const isActionClick = (event.target as HTMLElement).closest(".customer-action");
-              if (!isActionClick) {
-                openDrawer(record);
+    <div ref={contentRef} className="h-full w-full flex flex-col">
+      <Table
+        key={tableHeight}
+        columns={columns}
+        dataSource={data}
+        rowKey="id"
+        rowSelection={
+          selection
+            ? {
+                selectedRowKeys: selection.keys,
+                preserveSelectedRowKeys: true,
+                columnWidth: 44,
+                fixed: true,
+                onChange: (keys, rows) => selection.onChange(keys.map(String), rows),
               }
-            },
-          })}
-        />
-      </div>
-      {selectedCustomer && (
-        <CustomerDetails
-          customer={selectedCustomer}
-          open={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
-          isSuperAdmin={isSuperAdmin}
-        />
-      )}
-    </>
+            : undefined
+        }
+        pagination={false}
+        showSorterTooltip={false}
+        tableLayout="fixed"
+        scroll={{ y: Math.floor(tableHeight || 0), x: Math.max(scrollX, 900) }}
+        className="vd-table"
+        onChange={handleTableChange}
+        locale={{
+          emptyText: (
+            <EmptyState
+              title="No riders found"
+              description={emptyDescription || "Try a different search or clear some filters."}
+            />
+          ),
+        }}
+        onRow={(record) => ({
+          onClick: (event) => {
+            const target = event.target as HTMLElement;
+            // Menus and modals are portals: React still bubbles their clicks to the row.
+            if (!event.currentTarget.contains(target)) return;
+            if (
+              !target.closest(".ant-dropdown-trigger") &&
+              !target.closest(".vd-copy") &&
+              !target.closest(".ant-table-selection-column")
+            ) {
+              onOpen(record, event.metaKey || event.ctrlKey ? "tab" : "drawer");
+            }
+          },
+          tabIndex: 0,
+          onKeyDown: (event) => {
+            // Only the row itself: Enter on a button inside keeps its own meaning.
+            if (event.key !== "Enter" || event.target !== event.currentTarget) return;
+            event.preventDefault();
+            onOpen(record, event.metaKey || event.ctrlKey ? "tab" : "drawer");
+          },
+        })}
+      />
+    </div>
   );
 };
 

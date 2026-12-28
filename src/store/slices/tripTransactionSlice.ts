@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface TripTransactionEvent {
   id: string;
@@ -58,7 +59,8 @@ export const fetchTripTransaction = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/triptransactions/bytripid/${tripId}`);
       return response.data?.data || response.data;
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       return rejectWithValue(
         err.response?.data?.message || err.message || "Failed to fetch trip transaction",
       );

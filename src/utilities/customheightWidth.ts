@@ -26,11 +26,17 @@ export const useGetHeight = (ref: RefObject<Element | null>) => {
   useLayoutEffect(() => {
     resizeTable();
     window.addEventListener("resize", resizeTable);
+    // The container also changes size without a window resize (toolbars wrapping, content above
+    // loading in), so watch the element itself where the browser supports it.
+    const node = ref.current;
+    const observer = typeof ResizeObserver !== "undefined" && node ? new ResizeObserver(() => resizeTable()) : null;
+    if (observer && node) observer.observe(node);
 
     return () => {
       window.removeEventListener("resize", resizeTable);
+      observer?.disconnect();
     };
-  }, [resizeTable]);
+  }, [resizeTable, ref]);
 
   return tableHeight;
 };

@@ -1,24 +1,30 @@
-import { useState, useEffect, useMemo } from "react";
-import { IoMdRefresh } from "react-icons/io";
-import { Users } from "lucide-react";
-import {
-  TeamOutlined,
-  CloseCircleOutlined,
-  SearchOutlined,
-  CheckCircleOutlined,
-  MinusCircleOutlined,
-  StopOutlined,
-} from "@ant-design/icons";
-import { Button, Select, DatePicker, Spin } from "antd";
-import { useDispatch, useSelector } from "react-redux";
-import type { AppDispatch, RootState } from "../store";
-import { fetchCustomers } from "../store/slices/customerSlice";
-import CustomerTable from "../components/CustomerTable/CustomerTable";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { AlertTriangle, Download, RefreshCw, Star, Users, X } from "lucide-react";
+import { useHasPermission } from "../hooks/usePermission";
+import { RiderStatusModal } from "../components/Customers/RiderStatusModal";
+import { RIDER_ACTIONS, type RiderAction, type TargetRider } from "../components/Customers/riderActions";
+import { RIDER_BULK_MAX } from "../api/riderAdminApi";
+import { Button, DatePicker, Pagination, Popover, Select, Slider, Spin, Tooltip, message } from "antd";
+import { useSelector } from "react-redux";
 import dayjs from "dayjs";
+import type { RootState } from "../store";
+import CustomerTable from "../components/CustomerTable/CustomerTable";
 import CustomerStats from "../components/Customers/CustomerStats";
-import { Pagination } from "antd";
+import CustomerDetails from "../components/CustomerDetails/CustomerDetails";
+import { riderPath } from "../components/RiderProfile/profileUtils";
+import { EmptyState, PageHeader, SearchInput, SegmentedTabs } from "../components/ui";
+import { useRiderList } from "../hooks/useRiderList";
+import { hasRiderFilters, RIDER_ACTIVITIES, RIDER_PAGE_SIZES, RIDER_STATUSES } from "../hooks/riderQuery";
+import { exportRidersCsv, getRider, type RiderActivity } from "../api/riderListApi";
+import { formatStatusLabel } from "../utils/driverStatus";
+import { ColumnPicker } from "../components/ui/ColumnPicker";
+import { IssueChips } from "../components/ui/IssueChips";
+import { useStoredColumns } from "../hooks/useStoredColumns";
+import { DEFAULT_RIDER_COLUMNS, RIDER_COLUMN_KEYS, RIDER_COLUMNS } from "../components/CustomerTable/riderColumns";
+import { RIDER_ATTENTION_FILTERS, type RiderIssue } from "../utils/riderIssues";
 
-export type CustomerStatus = "active" | "inactive" | "suspended" | "blocked";
+export type CustomerStatus = "active" | "inactive" | "suspended" | "blocked" | "pending_verification";
 
 export interface EmergencyContact {
   name: string;
@@ -38,379 +44,460 @@ export interface Customer {
   role?: string;
   emergency_contacts?: EmergencyContact[];
   user_code?: string;
+  /** Completed trips (counted from the trips table). */
   total_trips?: number;
+  // From GET /users/riders:
+  first_name?: string | null;
+  last_name?: string | null;
+  alternate_contact?: string | null;
+  /** Reason recorded with the last block or suspend. */
+  status_note?: string | null;
+  date_of_birth?: string | null;
+  language?: string | null;
+  profile_url?: string | null;
+  phone_verified?: boolean;
+  onboarding_status?: string | null;
+  has_unpaid_penalty?: boolean;
+  referral_code?: string | null;
+  referral_count?: number | null;
+  booked_trips?: number;
+  completed_trips?: number;
+  rider_cancellations?: number;
+  /** Share of bookings the rider cancelled (0–1); null before the first booking. */
+  cancel_rate?: number | null;
+  total_spent?: number;
+  last_ride_at?: string | null;
+  last_booking_at?: string | null;
+  /** Average of the drivers' ratings of this rider. */
+  rating?: number | null;
+  rated_trips?: number;
+  wallet_balance?: number;
+  on_trip?: boolean;
+  /** The newest trip in progress, when on_trip. */
+  current_trip_id?: string | null;
+  current_trip_code?: string | null;
+  current_trip_status?: string | null;
+  current_trip_driver?: string | null;
+  /** What may need an admin's attention, worst first (from the server's rules). */
+  issues?: RiderIssue[];
 }
 
-export interface Filters {
-  status: CustomerStatus[];
-  updated_at: Date | null;
-  created_at: Date | null;
-}
+const ACTIVITY_LABEL: Record<RiderActivity, string> = {
+  new: "No rides yet",
+  recent: "Rode in last 30 days",
+  lapsed: "No ride in 90+ days",
+};
+const SEARCH_DEBOUNCE_MS = 300;
+/** How often the On a trip view refreshes itself while the tab is in view. */
+const ON_TRIP_REFRESH_MS = 30_000;
+const DATE_FMT = "YYYY-MM-DD";
 
-const STATUSES = ["active", "inactive", "suspended", "blocked"];
+/** Multi-selects stay one line: the single pick's label, or "N <noun>" for more. */
+const compactTags = (noun: string) => ({
+  maxTagCount: 0 as const,
+  maxTagPlaceholder: (omitted: { label?: React.ReactNode }[]) =>
+    omitted.length === 1 ? omitted[0].label : `${omitted.length} ${noun}`,
+});
 
 const Customers = () => {
-  const dispatch = useDispatch<AppDispatch>();
-  const { customers, loading } = useSelector((state: RootState) => state.customers);
-  const { role } = useSelector((state: RootState) => state.auth);
-  const isSuperAdmin = role === "super_admin";
+  const { query, update, reset, data, loading, error, stats, statsLoading, reload, refreshQuietly } = useRiderList();
+  const [columns, setColumns] = useStoredColumns("vd.riders.columns.v1", RIDER_COLUMN_KEYS, DEFAULT_RIDER_COLUMNS);
 
-  const [filters, setFilters] = useState<Filters>({
-    status: [],
-    updated_at: null,
-    created_at: null,
-  });
-
-  const [globalSearch, setGlobalSearch] = useState("");
-  const [currentView, setCurrentView] = useState<"all" | "active" | "inactive" | "restricted">("all");
-
-  const [filteredData, setFilteredData] = useState<Customer[]>([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
-
+  // Trips start and end all the time; keep the On a trip view current without a manual refresh.
   useEffect(() => {
-    dispatch(fetchCustomers());
-  }, [dispatch]);
-
-  const customersArray = useMemo(() => {
-    return Array.isArray(customers) ? customers : (customers as any)?.data || (customers as any)?.users || [];
-  }, [customers]);
-
-  useEffect(() => {
-    let tempData = [...customersArray];
-    if (filters?.status?.length > 0) {
-      const selectedStatuses = Array.isArray(filters?.status) ? filters?.status : [filters?.status];
-      tempData = tempData.filter((customer) => selectedStatuses.includes(customer?.status));
-    }
-    if (filters?.updated_at) {
-      tempData = tempData.filter((customer) =>
-        dayjs(customer?.updated_at).isSame(filters?.updated_at, "day"),
-      );
-    }
-    if (filters?.created_at) {
-      tempData = tempData.filter((customer) =>
-        dayjs(customer?.created_at).isSame(filters?.created_at, "day"),
-      );
-    }
-
-    if (globalSearch) {
-      const searchLower = globalSearch.toLowerCase();
-      tempData = tempData.filter((customer) =>
-        customer?.full_name?.toLowerCase().includes(searchLower) ||
-        customer?.email?.toLowerCase().includes(searchLower) ||
-        customer?.phone_number?.toLowerCase().includes(searchLower) ||
-        customer?.user_code?.toLowerCase().includes(searchLower)
-      );
-    }
-
-    setFilteredData(tempData);
-  }, [customersArray, filters, globalSearch]);
-
-  const { allCustomers, activeCustomers, inactiveCustomers, restrictedCustomers } = useMemo(() => {
-    return {
-      allCustomers: filteredData,
-      activeCustomers: filteredData.filter((d) => d.status === "active"),
-      inactiveCustomers: filteredData.filter((d) => d.status === "inactive"),
-      restrictedCustomers: filteredData.filter((d) => d.status === "suspended" || d.status === "blocked"),
+    if (query.view !== "on_trip") return;
+    const tick = () => {
+      if (document.visibilityState === "visible") refreshQuietly();
     };
-  }, [filteredData]);
+    const t = setInterval(tick, ON_TRIP_REFRESH_MS);
+    // Coming back to the tab after a while: catch up at once.
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [query.view, refreshQuietly]);
+  const { role } = useSelector((state: RootState) => state.auth);
+  const listVersion = useSelector((state: RootState) => state.customers.listVersion);
+  const isSuperAdmin = role === "super_admin";
+  const canUpdate = useHasPermission("customers", "update") || isSuperAdmin;
 
-  const displayedData = useMemo(() => {
-    if (currentView === "active") return activeCustomers;
-    if (currentView === "inactive") return inactiveCustomers;
-    if (currentView === "restricted") return restrictedCustomers;
-    return allCustomers;
-  }, [currentView, allCustomers, activeCustomers, inactiveCustomers, restrictedCustomers]);
+  // Selection for bulk actions. Survives paging; cleared when the filters or tab change.
+  const [selectedRows, setSelectedRows] = useState<Map<string, Customer>>(new Map());
+  const [statusAction, setStatusAction] = useState<{ action: RiderAction; riders: TargetRider[]; bulk: boolean } | null>(null);
+  const onSelectionChange = useCallback((keys: string[], rows: (Customer | undefined)[]) => {
+    setSelectedRows((prev) => {
+      const byKey = new Map<string, Customer>();
+      for (const row of rows) if (row) byKey.set(row.id, row);
+      const next = new Map<string, Customer>();
+      // Rows from other pages aren't in `rows`; keep what we already had for them.
+      for (const k of keys) {
+        const row = byKey.get(k) ?? prev.get(k);
+        if (row) next.set(k, row);
+      }
+      return next;
+    });
+  }, []);
+  const targetOf = (r: Customer): TargetRider => ({ id: r.id, name: r.full_name || "Unnamed rider" });
+  const onRowAction = useCallback(
+    (r: Customer, action: RiderAction) =>
+      setStatusAction({ action, riders: [{ id: r.id, name: r.full_name || "Unnamed rider" }], bulk: false }),
+    [],
+  );
 
-  const applyFilters = (values: Partial<Filters>) => {
-    setFilters((prev) => ({ ...prev, ...values }));
+  const location = useLocation();
+  const navigate = useNavigate();
+  // The drawer works from an id, so a rider can be opened from a link even when not on this page.
+  const [selected, setSelected] = useState<Customer | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const openRider = useCallback(
+    (rider: Customer, mode: "drawer" | "page" | "tab" = "drawer") => {
+      if (mode === "page") navigate(riderPath(rider));
+      else if (mode === "tab") window.open(riderPath(rider), "_blank", "noopener");
+      else {
+        setSelected(rider);
+        setDrawerOpen(true);
+      }
+    },
+    [navigate],
+  );
+
+  // Keep the open rider fresh after a block, suspend or enable.
+  const selectedId = selected?.id;
+  const seenVersion = useRef(listVersion);
+  useEffect(() => {
+    if (!selectedId || seenVersion.current === listVersion) return;
+    seenVersion.current = listVersion;
+    getRider(selectedId)
+      .then((fresh) => {
+        if (fresh) setSelected(fresh);
+        else setDrawerOpen(false); // deleted
+      })
+      .catch(() => {
+        // Keep what we have; the list shows its own error.
+      });
+  }, [listVersion, selectedId]);
+
+  // Links from trips, SOS and support tickets: navigate("/customers", { state: { openCustomerDrawer: id } }).
+  const deepLinkId = (location.state as { openCustomerDrawer?: string } | null)?.openCustomerDrawer;
+  useEffect(() => {
+    if (!deepLinkId) return;
+    // Clear the state so a refresh or back doesn't open it again.
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    getRider(String(deepLinkId))
+      .then((rider) => {
+        if (rider) openRider(rider);
+        else message.warning("That rider no longer exists.");
+      })
+      .catch(() => message.error("Couldn't open that rider."));
+  }, [deepLinkId, location.pathname, location.search, navigate, openRider]);
+
+  const [exporting, setExporting] = useState(false);
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      const result = await exportRidersCsv(query);
+      if (result.truncatedAt) {
+        message.warning(`Exported the first ${result.truncatedAt.toLocaleString("en-IN")} riders. Narrow the filters to export the rest.`);
+      } else {
+        message.success(`Exported ${result.rows.toLocaleString("en-IN")} rider${result.rows === 1 ? "" : "s"}.`);
+      }
+    } catch {
+      message.error("Couldn't export riders. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const hasActiveFilters =
-    filters.status.length > 0 ||
-    filters.updated_at ||
-    filters.created_at;
+  // The box updates at once; the URL (and the request) follow after a short pause.
+  const [searchText, setSearchText] = useState(query.search);
+  const lastSent = useRef(query.search);
+  useEffect(() => {
+    if (query.search !== lastSent.current) {
+      lastSent.current = query.search;
+      setSearchText(query.search);
+    }
+  }, [query.search]);
+  useEffect(() => {
+    if (searchText === lastSent.current) return;
+    const t = setTimeout(() => {
+      lastSent.current = searchText;
+      update({ search: searchText });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [searchText, update]);
 
-  const ViewItem = ({ icon, label, count, isActive, onClick, activeColorClass = "text-blue-600 dark:text-blue-400", bgActiveColorClass = "bg-blue-50/80 dark:bg-blue-500/10", badgeColorClass = "bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300" }: any) => (
-    <div
-      onClick={onClick}
-      className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${isActive
-        ? `${bgActiveColorClass} ${activeColorClass} font-bold`
-        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-        }`}
-    >
-      <div className="flex items-center gap-2 text-xs">
-        <span className="text-xs">{icon}</span>
-        <span>{label}</span>
-      </div>
-      <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${isActive
-        ? badgeColorClass
-        : "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-        }`}>
-        {count}
-      </span>
-    </div>
-  );
+  // Rating slider: drag locally, apply when released.
+  const [ratingDraft, setRatingDraft] = useState<[number, number]>(query.rating);
+  useEffect(() => setRatingDraft(query.rating), [query.rating]);
 
-  const TableSection = ({
-    data,
-    flexClass = "flex-1",
-    extraClasses = "",
-  }: any) => (
-    <div
-      className={`${flexClass} flex flex-col min-h-[400px] bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700 overflow-hidden ${extraClasses}`}
-    >
-      <div className="flex-grow overflow-hidden">
-        <CustomerTable
-          data={data}
-          isSuperAdmin={isSuperAdmin}
-          currentPage={currentPage}
-          pageSize={pageSize}
-          onPageChange={(page, size) => {
-            setCurrentPage(page);
-            setPageSize(size);
-          }}
-        />
-      </div>
-    </div>
-  );
+  const ratingFiltered = query.rating[0] > 0 || query.rating[1] < 5;
+  const filtered = hasRiderFilters(query) || searchText.trim() !== "";
+  const counts = data?.counts;
+  const total = data?.pagination.total ?? 0;
+  const riders = data?.riders ?? [];
+  const rangeStart = total > 0 ? (query.page - 1) * query.limit + 1 : 0;
+  const rangeEnd = Math.min(query.page * query.limit, total);
+  const firstLoad = loading && !data;
+
+  const filterKey = JSON.stringify({ ...query, page: 0, limit: 0, sort: "", order: "" });
+  useEffect(() => setSelectedRows(new Map()), [filterKey]);
+  const selectedRiders = Array.from(selectedRows.values());
+  const overBulkLimit = selectedRiders.length > RIDER_BULK_MAX;
 
   return (
-    <>
-      <style>
-        {`
-          .premium-select-sidebar.ant-select .ant-select-selector,
-          .premium-range-picker-sidebar.ant-picker {
-            border-radius: 8px !important;
-            border-color: #cbd5e1 !important;
-          }
-          .dark .premium-select-sidebar.ant-select,
-          .dark .premium-select-sidebar.ant-select .ant-select-selector,
-          .dark .premium-select-sidebar.ant-select-multiple .ant-select-selector,
-          .dark .premium-select-sidebar .ant-select-selector,
-          .dark .premium-range-picker-sidebar.ant-picker {
-            border-color: #334155 !important;
-            background-color: #0f172a !important;
-            background: #0f172a !important;
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-range-picker-sidebar.ant-picker .ant-picker-input > input,
-          .dark .premium-range-picker-sidebar.ant-picker .ant-picker-separator {
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-select-sidebar.ant-select .ant-select-selection-item {
-            color: #f1f5f9 !important;
-          }
-          .dark .premium-select-sidebar.ant-select .ant-select-selection-placeholder {
-            color: #64748b !important;
-          }
-        `}
-      </style>
-      <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-        {/* Top Navbar */}
-        <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0">
-          {/* Title & Description */}
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-              <Users size={16} strokeWidth={2.5} />
-            </div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Riders</h1>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">View and manage rider data</p>
+    // Below md the stats push the table out of view, so the page scrolls instead of the table shrinking.
+    <div className="vd-page max-md:overflow-y-auto!">
+      <PageHeader
+        title="Riders"
+        description="Everyone who books rides on the platform"
+        icon={<Users size={20} />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Tooltip title={total ? "Download the filtered list as a CSV file" : "Nothing to export"}>
+              <Button icon={<Download size={15} />} onClick={handleExport} loading={exporting} disabled={!total}>
+                Export
+              </Button>
+            </Tooltip>
+            <Tooltip title="Refresh">
+              <Button
+                icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />}
+                onClick={reload}
+                aria-label="Refresh riders"
+              />
+            </Tooltip>
           </div>
+        }
+      />
 
-          {/* Search Bar */}
-          <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-            <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-            <input
-              type="text"
-              placeholder="Search riders..."
-              className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-            />
-            <div className="absolute right-3">
-              <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-                ⌘K
+      <div className="flex-1 min-h-0 max-md:flex-none flex flex-col gap-4 px-6 pb-5">
+        <CustomerStats stats={stats} loading={statsLoading} onOpenAttention={() => update({ view: "attention" })} />
+
+        <section className="vd-card flex-1 min-h-[420px] max-md:min-h-[640px] flex flex-col overflow-hidden">
+          {/* Bulk actions */}
+          {selectedRiders.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-brand-50/70 dark:bg-brand-500/10 border-b border-brand-100 dark:border-brand-500/20">
+              <span className="text-[13px] font-semibold text-gray-800 dark:text-gray-100 tabular-nums">
+                {selectedRiders.length} selected
               </span>
-            </div>
-          </div>
-
-          {/* Results & Refresh */}
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="flex items-center gap-2 bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 px-3 py-1.5 rounded-full border border-blue-100 dark:border-blue-500/20">
-              <div className="w-2 h-2 rounded-full bg-blue-500"></div>
-              <span className="text-[11px] font-black tracking-widest uppercase">
-                {displayedData.length} RESULTS
-              </span>
-            </div>
-
-            <button
-              onClick={() => dispatch(fetchCustomers())}
-              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all"
-            >
-              <IoMdRefresh className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom Content Area */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* LEFT SIDEBAR */}
-          <div className="w-[220px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col flex-shrink-0">
-
-            <div className="flex-1 overflow-y-auto overflow-x-hidden">
-              {/* VIEWS */}
-              <div className="px-4 pt-6 pb-6 border-b border-slate-200 dark:border-slate-800/50">
-                <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5 block">
-                  Views
-                </span>
-                <div className="flex flex-col gap-1">
-                  <ViewItem
-                    icon={<TeamOutlined />}
-                    label="All Riders"
-                    count={allCustomers.length}
-                    isActive={currentView === "all"}
-                    onClick={() => setCurrentView("all")}
-                    activeColorClass="text-blue-500"
-                    bgActiveColorClass="bg-blue-50/80 dark:bg-blue-900/30"
-                    badgeColorClass="bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-400"
-                  />
-                  <ViewItem
-                    icon={<CheckCircleOutlined />}
-                    label="Active"
-                    count={activeCustomers.length}
-                    isActive={currentView === "active"}
-                    onClick={() => setCurrentView("active")}
-                    activeColorClass="text-emerald-600 dark:text-emerald-400"
-                    bgActiveColorClass="bg-emerald-50/80 dark:bg-emerald-500/10"
-                    badgeColorClass="bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-                  />
-                  <ViewItem
-                    icon={<MinusCircleOutlined />}
-                    label="Inactive"
-                    count={inactiveCustomers.length}
-                    isActive={currentView === "inactive"}
-                    onClick={() => setCurrentView("inactive")}
-                    activeColorClass="text-amber-600 dark:text-amber-400"
-                    bgActiveColorClass="bg-amber-50/80 dark:bg-amber-500/10"
-                    badgeColorClass="bg-amber-100 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                  />
-                  <ViewItem
-                    icon={<StopOutlined />}
-                    label="Restricted"
-                    count={restrictedCustomers.length}
-                    isActive={currentView === "restricted"}
-                    onClick={() => setCurrentView("restricted")}
-                    activeColorClass="text-rose-600 dark:text-rose-400"
-                    bgActiveColorClass="bg-rose-50/80 dark:bg-rose-500/10"
-                    badgeColorClass="bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300"
-                  />
-                </div>
-              </div>
-
-
-            </div>
-          </div>
-
-          {/* RIGHT MAIN CONTENT */}
-          <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#0b0f19] relative h-full">
-            {/* Constrained Main Content */}
-            <div className="flex-1 overflow-hidden p-4 bg-slate-50/50 dark:bg-[#0f172a] flex flex-col gap-2 pb-20">
-              <CustomerStats customers={customersArray} loading={loading} />
-
-              {/* FILTERS TOOLBAR */}
-              <div className="bg-white dark:bg-slate-800 py-1 px-2 rounded-sm border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-4 shadow-sm flex-shrink-0">
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Status:
-                  </span>
-                  <Select
-                    mode="multiple"
-                    placeholder="Select status..."
-                    className="flex-1 text-xs premium-select-sidebar min-w-0"
-                    options={STATUSES.map((s) => ({ label: s.toUpperCase(), value: s }))}
-                    value={filters.status}
-                    onChange={(val) => applyFilters({ status: val as CustomerStatus[] })}
-                    maxTagCount="responsive"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Updated Date:
-                  </span>
-                  <DatePicker
-                    placeholder="Select Date"
-                    className="flex-1 text-xs premium-range-picker-sidebar min-w-0"
-                    onChange={(date) => applyFilters({ updated_at: date ? date.toDate() : null })}
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase whitespace-nowrap">
-                    Created Date:
-                  </span>
-                  <DatePicker
-                    placeholder="Select Date"
-                    className="flex-1 text-xs premium-range-picker-sidebar min-w-0"
-                    onChange={(date) => applyFilters({ created_at: date ? date.toDate() : null })}
-                  />
-                </div>
-
-                {hasActiveFilters && (
+              {overBulkLimit && (
+                <span className="text-[12px] text-red-600 dark:text-red-400">Pick up to {RIDER_BULK_MAX} at a time</span>
+              )}
+              <div className="flex flex-wrap items-center gap-1.5 ml-2">
+                {(["activate", "deactivate", "suspend", "block"] as RiderAction[]).map((a) => (
                   <Button
-                    type="text"
-                    danger
-                    icon={<CloseCircleOutlined />}
-                    className="text-[11px] font-bold uppercase tracking-wider"
-                    onClick={() =>
-                      setFilters({ status: [], updated_at: null, created_at: null })
-                    }
+                    key={a}
+                    size="small"
+                    danger={a === "block"}
+                    disabled={overBulkLimit}
+                    onClick={() => setStatusAction({ action: a, riders: selectedRiders.map(targetOf), bulk: true })}
                   >
-                    Clear Filters
+                    {RIDER_ACTIONS[a].title}
                   </Button>
-                )}
+                ))}
               </div>
+              <Button size="small" type="text" className="ml-auto" icon={<X size={13} />} onClick={() => setSelectedRows(new Map())}>
+                Clear selection
+              </Button>
+            </div>
+          )}
 
-              {loading && displayedData.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center p-20 bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700">
-                  <Spin size="large" />
-                </div>
-              ) : (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                  <TableSection
-                    data={displayedData}
-                    flexClass="flex-1 h-full"
-                    extraClasses="border-none rounded-none !min-h-0"
-                  />
-                </div>
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 px-4 py-3 border-b border-gray-100 dark:border-gray-800">
+            <SegmentedTabs
+              value={query.view}
+              onChange={(view) => update({ view })}
+              items={[
+                { key: "all", label: "All", count: counts?.all },
+                { key: "active", label: "Active", count: counts?.active },
+                { key: "on_trip", label: "On a trip", count: counts?.on_trip },
+                { key: "inactive", label: "Inactive", count: counts?.inactive },
+                { key: "restricted", label: "Restricted", count: counts?.restricted },
+                { key: "attention", label: "Needs attention", count: counts?.attention, alert: true },
+              ]}
+            />
+            <SearchInput
+              value={searchText}
+              onChange={setSearchText}
+              placeholder="Name, ID, phone or email"
+              className="w-full sm:w-64 lg:w-72"
+            />
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <Select
+                mode="multiple"
+                placeholder="Status"
+                className="min-w-[130px]"
+                options={RIDER_STATUSES.map((s) => ({ label: formatStatusLabel(s), value: s }))}
+                value={query.status}
+                onChange={(status) => update({ status })}
+                {...compactTags("statuses")}
+                allowClear
+              />
+              <Select
+                placeholder="Activity"
+                className="min-w-[170px]"
+                options={RIDER_ACTIVITIES.map((a) => ({ label: ACTIVITY_LABEL[a], value: a }))}
+                value={query.activity ?? undefined}
+                onChange={(activity) => update({ activity: activity ?? null })}
+                allowClear
+              />
+              <DatePicker.RangePicker
+                placeholder={["Joined from", "To"]}
+                className="w-[240px]"
+                allowEmpty={[true, true]}
+                disabledDate={(d) => d.isAfter(dayjs(), "day")}
+                value={[
+                  query.joinedFrom ? dayjs(query.joinedFrom) : null,
+                  query.joinedTo ? dayjs(query.joinedTo) : null,
+                ]}
+                onChange={(range) =>
+                  update({
+                    joinedFrom: range?.[0] ? range[0].format(DATE_FMT) : null,
+                    joinedTo: range?.[1] ? range[1].format(DATE_FMT) : null,
+                  })
+                }
+              />
+              <Popover
+                trigger="click"
+                placement="bottomRight"
+                content={
+                  <div className="w-60 py-1">
+                    <div className="flex justify-between text-[12px] text-gray-500 mb-1">
+                      <span>Rating from drivers</span>
+                      <span className="font-semibold text-gray-800 dark:text-gray-100">
+                        {ratingDraft[0].toFixed(1)} – {ratingDraft[1].toFixed(1)} ★
+                      </span>
+                    </div>
+                    <Slider
+                      range
+                      min={0}
+                      max={5}
+                      step={0.1}
+                      value={ratingDraft}
+                      onChange={(val: number[]) => setRatingDraft([val[0], val[1]])}
+                      onChangeComplete={(val: number[]) => update({ rating: [val[0], val[1]] })}
+                      tooltip={{ formatter: (v) => `${v}★` }}
+                    />
+                    <p className="m-0 mt-1 text-[11px] text-gray-400">Riders no driver has rated are left out.</p>
+                  </div>
+                }
+              >
+                <Button icon={<Star size={14} />} type={ratingFiltered ? "primary" : "default"} ghost={ratingFiltered}>
+                  {ratingFiltered ? `${query.rating[0]}–${query.rating[1]}★` : "Rating"}
+                </Button>
+              </Popover>
+              <ColumnPicker
+                columns={RIDER_COLUMNS}
+                defaults={DEFAULT_RIDER_COLUMNS}
+                value={columns}
+                onChange={setColumns}
+                note="Rider name and actions always show."
+              />
+              {filtered && (
+                <Button
+                  type="text"
+                  icon={<X size={14} />}
+                  onClick={() => {
+                    lastSent.current = "";
+                    setSearchText("");
+                    reset();
+                  }}
+                >
+                  Clear
+                </Button>
               )}
             </div>
-
-            {/* Sticky Pagination Footer */}
-            <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-805 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                Showing {displayedData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-                {Math.min(currentPage * pageSize, displayedData.length)} of {displayedData.length} riders
-              </span>
-              <Pagination
-                current={currentPage}
-                pageSize={pageSize}
-                total={displayedData.length}
-                onChange={(page, size) => {
-                  setCurrentPage(page);
-                  setPageSize(size);
-                }}
-                showSizeChanger
-                pageSizeOptions={[10, 15, 20, 50, 100]}
-                size="small"
-              />
-            </div>
           </div>
-        </div>
+
+          {query.view === "attention" && (
+            <IssueChips filters={RIDER_ATTENTION_FILTERS} value={query.issue} counts={data?.issueCounts} onChange={(issue) => update({ issue })} />
+          )}
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {firstLoad ? (
+              <div className="h-full flex items-center justify-center">
+                <Spin size="large" />
+              </div>
+            ) : error && !data ? (
+              <EmptyState
+                icon={<AlertTriangle size={20} />}
+                title="Couldn't load riders"
+                description={error}
+                action={<Button onClick={reload}>Try again</Button>}
+              />
+            ) : (
+              <>
+                {error && (
+                  <div className="flex items-center gap-2 px-4 py-2 text-[12px] text-red-700 bg-red-50 dark:bg-red-500/10 dark:text-red-300 border-b border-red-100 dark:border-red-500/20">
+                    <AlertTriangle size={14} />
+                    <span className="flex-1">Couldn't refresh the list: {error}</span>
+                    <Button size="small" type="link" onClick={reload}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                <div className={`h-full transition-opacity ${loading ? "opacity-60 pointer-events-none" : ""}`} aria-busy={loading}>
+                  <CustomerTable
+                    data={riders}
+                    onOpen={openRider}
+                    visibleColumns={columns}
+                    onAction={canUpdate ? onRowAction : undefined}
+                    selection={canUpdate ? { keys: Array.from(selectedRows.keys()), onChange: onSelectionChange } : undefined}
+                    serverSort={{
+                      sort: query.sort,
+                      order: query.order,
+                      onChange: (sort, order) => update({ sort, order }),
+                    }}
+                    emptyDescription={
+                      filtered
+                        ? "Try a different search or clear some filters."
+                        : query.view === "on_trip"
+                          ? "No rider is on a trip right now. This view refreshes every 30 seconds."
+                          : query.view === "attention"
+                            ? "Nothing needs attention: no open SOS, stuck trips, penalties, tickets or unpaid fares."
+                            : "No riders in this view."
+                    }
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-t border-gray-100 dark:border-gray-800">
+            <span className="text-[12px] text-gray-500 dark:text-gray-400 tabular-nums">
+              Showing <b className="text-gray-700 dark:text-gray-200">{rangeStart}–{rangeEnd}</b> of{" "}
+              <b className="text-gray-700 dark:text-gray-200">{total}</b> riders
+            </span>
+            <Pagination
+              current={query.page}
+              pageSize={query.limit}
+              total={total}
+              onChange={(page, limit) =>
+                // A new page size starts over at page 1.
+                limit !== query.limit ? update({ limit }) : update({ page })
+              }
+              showSizeChanger
+              pageSizeOptions={RIDER_PAGE_SIZES}
+              size="small"
+            />
+          </div>
+        </section>
       </div>
-    </>
+
+      <RiderStatusModal
+        open={Boolean(statusAction)}
+        action={statusAction?.action ?? null}
+        riders={statusAction?.riders ?? []}
+        onClose={() => setStatusAction(null)}
+        onDone={() => {
+          if (statusAction?.bulk) setSelectedRows(new Map());
+        }}
+      />
+      <CustomerDetails
+        customer={selected}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+      />
+    </div>
   );
 };
 

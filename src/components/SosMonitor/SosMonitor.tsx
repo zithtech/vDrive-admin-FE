@@ -1,47 +1,32 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import {
   addSosAlert,
   updateSosLocation,
   resolveSosAlert,
   setSosAlerts,
+  updateSosHandling,
 } from "../../store/slices/sosSlice";
 import { useSocket } from "../../hooks/useSocket";
 import { useHasPermission } from "../../hooks/usePermission";
-import { Card, Button, Modal, List, Badge, Typography } from "antd";
+import { ChevronRight, Minus } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { GoogleMap, Marker, useLoadScript } from "@react-google-maps/api";
-import {
-  WarningOutlined,
-  EyeOutlined,
-  CheckCircleOutlined,
-  LoadingOutlined,
-} from "@ant-design/icons";
 import * as sosApi from "../../api/sosApi";
-import { message } from "antd";
-
-const { Text } = Typography;
-
-const mapContainerStyle = {
-  width: "100%",
-  height: "500px",
-};
-
-const center = { lat: 13.0827, lng: 80.2707 }; // Default Chennai
+import { messageApi } from "../../utilities/antdStaticHolder";
 
 const SosMonitor: React.FC = () => {
   const dispatch = useAppDispatch();
   const { activeAlerts } = useAppSelector((state) => state.sos);
   const { socket } = useSocket();
-  const [selectedSosId, setSelectedSosId] = useState<string | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isResolving, setIsResolving] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const currentUserId = useAppSelector((state) => state.auth.currentUser?.id);
+  // Refs so the socket handler sees fresh values without re-subscribing.
+  const activeAlertsRef = useRef(activeAlerts);
+  const currentUserIdRef = useRef(currentUserId);
+  activeAlertsRef.current = activeAlerts;
+  currentUserIdRef.current = currentUserId;
   const location = useLocation();
   const navigate = useNavigate();
-
-  const { isLoaded } = useLoadScript({
-    googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAP_API || "",
-  });
 
   // SOS is gated under `drivers` on the backend — don't poll /sos/active (or show the
   // monitor) for users who can't access it, instead of letting the call 403.
@@ -76,6 +61,9 @@ const SosMonitor: React.FC = () => {
             trip_details: item.trip || undefined,
             user_info: item.user || undefined,
             trusted_contacts: item.trusted_contacts || [],
+            acknowledged_by: item.acknowledged_by || null,
+            acknowledged_by_name: item.acknowledged_by_name || null,
+            acknowledged_at: item.acknowledged_at || null,
           }));
           dispatch(setSosAlerts(alerts));
         }
@@ -117,14 +105,26 @@ const SosMonitor: React.FC = () => {
             trip_details: data.data.trip || undefined,
             user_info: data.data.user || undefined,
             trusted_contacts: data.data.trusted_contacts || [],
+            acknowledged_by: data.data.acknowledged_by || null,
+            acknowledged_by_name: data.data.acknowledged_by_name || null,
+            acknowledged_at: data.data.acknowledged_at || null,
           }),
         );
       } else if (data.eventType === "SOS_RESOLVED") {
+        const resolved = activeAlertsRef.current.find((a) => a.sos_id === data.data.sos_id);
         dispatch(resolveSosAlert(data.data.sos_id));
-        if (selectedSosId === data.data.sos_id) {
-          setIsModalOpen(false);
-          setSelectedSosId(null);
+        // Let other admins know someone closed it (the resolver already got their own toast).
+        if (data.data.resolved_by && data.data.resolved_by !== currentUserIdRef.current) {
+          const who =
+            data.data.resolved_by_type === "admin"
+              ? data.data.resolved_by_name || "Another admin"
+              : data.data.resolved_by_type === "driver"
+                ? "The driver"
+                : "The rider";
+          messageApi?.info(`${who} resolved the SOS${resolved?.name ? ` from ${resolved.name}` : ""}`);
         }
+      } else if (data.eventType === "SOS_UPDATED") {
+        dispatch(updateSosHandling(data.data));
       } else if (data.eventType === "SOS_LOCATION_UPDATE") {
         dispatch(
           updateSosLocation({
@@ -147,134 +147,73 @@ const SosMonitor: React.FC = () => {
       socket.off("driver_event", handleDriverEvent);
       socket.off("sos_location_update", handleSosLocationUpdate);
     };
-  }, [socket, dispatch, selectedSosId]);
-
-  const activeAlert = activeAlerts.find((a) => a.sos_id === selectedSosId);
-  console.log("activeAlerts", activeAlerts);
+  }, [socket, dispatch]);
 
   if (location.pathname === '/sos-handle') {
     return null;
   }
 
   return (
-    <div style={{ position: "fixed", bottom: 20, right: 20, zIndex: 1000, width: 350 }}>
-      {activeAlerts.length > 0 && (
-        <Card
-          title={
-            <span style={{ color: "#ff4d4f" }}>
-              <WarningOutlined /> Active SOS Alerts
-            </span>
-          }
-          size="small"
-          extra={<Badge count={activeAlerts.length} style={{ backgroundColor: "#ff4d4f" }} />}
-          style={{ boxShadow: "0 4px 12px rgba(0,0,0,0.15)", border: "1px solid #ffa39e" }}
-        >
-          <List
-            dataSource={activeAlerts}
-            renderItem={(item) => (
-              <List.Item
-                actions={[
-                  <Button
-                    type="link"
-                    icon={<EyeOutlined />}
-                    onClick={() => {
-                      navigate('/sos-handle', { state: { selectedSosId: item.sos_id } });
-                    }}
-                  >
-                    Track
-                  </Button>,
-                ]}
-              >
-                <List.Item.Meta
-                  title={
-                    <Text strong>
-                      {item.user_type === "driver" ? "Driver" : "User"} ID:{" "}
-                      {item.user_id?.substring(0, 8)}...
-                    </Text>
-                  }
-                  description={
-                    <Text type="secondary">{new Date(item.created_at).toLocaleTimeString()}</Text>
-                  }
-                />
-              </List.Item>
-            )}
-          />
-        </Card>
-      )}
-
-      <Modal
-        title={
-          <span style={{ color: "#ff4d4f" }}>
-            <WarningOutlined /> Real-time SOS Tracking
-          </span>
-        }
-        open={isModalOpen}
-        onCancel={() => setIsModalOpen(false)}
-        footer={[
-          <Button key="close" onClick={() => setIsModalOpen(false)}>
-            Close Monitor
-          </Button>,
-          <Button
-            key="resolve"
-            type="primary"
-            danger
-            icon={isResolving ? <LoadingOutlined /> : <CheckCircleOutlined />}
-            loading={isResolving}
-            onClick={async () => {
-              if (!selectedSosId) return;
-              setIsResolving(true);
-              try {
-                await sosApi.resolveSos(selectedSosId);
-                message.success("SOS Alert marked as RESOLVED");
-                setIsModalOpen(false);
-                setSelectedSosId(null);
-              } catch (error) {
-                console.error("Failed to resolve SOS:", error);
-                message.error("Failed to resolve SOS alert. Please try again.");
-              } finally {
-                setIsResolving(false);
-              }
-            }}
+    <div className="fixed bottom-5 right-5 z-[1000] w-[320px] max-w-[calc(100vw-2.5rem)]">
+      {activeAlerts.length > 0 &&
+        (collapsed ? (
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            className="ml-auto flex items-center gap-2 h-10 pl-3 pr-4 rounded-full border-0 cursor-pointer bg-rose-600 text-white text-[13px] font-semibold shadow-lg shadow-rose-600/30 hover:bg-rose-700"
           >
-            Mark as Resolved
-          </Button>,
-        ]}
-        width={800}
-      >
-        {activeAlert && isLoaded ? (
-          <div>
-            <div style={{ marginBottom: 16 }}>
-              <Text strong>{activeAlert.user_type}:</Text> {activeAlert.name || activeAlert.user_id}{" "}
-              <br />
-              <Text strong>Trip ID:</Text> {activeAlert.trip_id || "N/A"} <br />
-              <Text strong>Pickup:</Text> {activeAlert.pickup_address || "Fetching..."} <br />
-              <Text strong>Trip Status:</Text> {activeAlert.trip_status || "Active"} <br />
-              <Text strong>Status:</Text>{" "}
-              <Badge status="processing" text="LIVE Tracking Active" color="red" />
-            </div>
-            <GoogleMap
-              mapContainerStyle={mapContainerStyle}
-              zoom={15}
-              center={{
-                lat: activeAlert.latitude || center.lat,
-                lng: activeAlert.longitude || center.lng,
-              }}
-            >
-              <Marker
-                position={{
-                  lat: activeAlert.latitude || center.lat,
-                  lng: activeAlert.longitude || center.lng,
-                }}
-                icon={{
-                  url: "http://maps.google.com/mapfiles/ms/icons/red-dot.png",
-                }}
-              />
-            </GoogleMap>
-          </div>
+            <span className="relative flex w-2.5 h-2.5">
+              <span className="absolute inline-flex w-full h-full rounded-full bg-white opacity-70 animate-ping" />
+              <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-white" />
+            </span>
+            {activeAlerts.length} active SOS
+          </button>
         ) : (
-          <div style={{ padding: 50, textAlign: "center" }}>Loading Live Tracking Map...</div>
-        )}
-      </Modal>
+          <div role="alert" className="rounded-xl overflow-hidden bg-white dark:bg-gray-900 border border-rose-200 dark:border-rose-500/30 shadow-xl shadow-rose-900/10">
+            <div className="flex items-center gap-2 px-3.5 py-2.5 bg-rose-600 text-white">
+              <span className="relative flex w-2.5 h-2.5">
+                <span className="absolute inline-flex w-full h-full rounded-full bg-white opacity-70 animate-ping" />
+                <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-white" />
+              </span>
+              <span className="text-[13px] font-semibold flex-1">
+                {activeAlerts.length} active SOS alert{activeAlerts.length === 1 ? "" : "s"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                aria-label="Minimise"
+                className="w-6 h-6 flex items-center justify-center rounded-md border-0 bg-transparent text-white/80 hover:text-white hover:bg-white/15 cursor-pointer"
+              >
+                <Minus size={15} />
+              </button>
+            </div>
+            <ul className="m-0 p-1.5 list-none max-h-[240px] overflow-y-auto">
+              {activeAlerts.map((item) => (
+                <li key={item.sos_id}>
+                  <button
+                    type="button"
+                    onClick={() => navigate("/sos-handle", { state: { selectedSosId: item.sos_id } })}
+                    className="w-full text-left flex items-center gap-2.5 px-2.5 py-2 rounded-lg border-0 bg-transparent cursor-pointer hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">
+                        {item.name || item.driver_name || "Unknown"}
+                      </span>
+                      <span className="block text-[12px] text-gray-500 dark:text-gray-400">
+                        {item.user_type?.toLowerCase() === "driver" ? "Driver" : "Rider"} · raised{" "}
+                        {new Date(item.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                      </span>
+                    </span>
+                    <span className="text-[12px] font-medium text-rose-600 dark:text-rose-400 inline-flex items-center gap-0.5">
+                      Respond <ChevronRight size={14} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+
     </div>
   );
 };

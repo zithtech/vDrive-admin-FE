@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export type TaxType = "CENTRAL" | "STATE" | "UNION_TERRITORY" | "COMPOSITE";
 
@@ -38,9 +39,11 @@ const initialState: TaxState = {
 
 export const fetchTaxes = createAsyncThunk("tax/fetchTaxes", async (_, { rejectWithValue }) => {
   try {
-    const response = await axiosIns.get("/api/taxes");
+    // The API pages at 10 by default; ask for all of them (there are only ever a handful).
+    const response = await axiosIns.get("/api/taxes", { params: { page: 1, limit: 500 } });
     return response.data?.data || response.data;
-  } catch (error: any) {
+  } catch (caught) {
+    const error = asApiError(caught);
     return rejectWithValue(error.response?.data?.message || "Failed to fetch taxes");
   }
 });
@@ -52,7 +55,8 @@ export const addTax = createAsyncThunk(
       const response = await axiosIns.post("/api/taxes/create", taxData);
       dispatch(fetchTaxes());
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to add tax");
     }
   },
@@ -65,7 +69,8 @@ export const updateTax = createAsyncThunk(
       const response = await axiosIns.patch(`/api/taxes/update/${id}`, taxData);
       dispatch(fetchTaxes());
       return response.data?.data || response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update tax");
     }
   },
@@ -78,7 +83,8 @@ export const updateTaxStatus = createAsyncThunk(
       await axiosIns.patch(`/api/taxes/status/${id}`, { is_active });
       dispatch(fetchTaxes());
       return { id, is_active };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update tax status");
     }
   },
@@ -91,7 +97,8 @@ export const deleteTax = createAsyncThunk(
       await axiosIns.delete(`/api/taxes/delete/${id}`);
       dispatch(fetchTaxes());
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete tax");
     }
   },

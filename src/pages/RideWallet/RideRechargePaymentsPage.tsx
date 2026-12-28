@@ -1,131 +1,188 @@
-import React, { useEffect, useState } from "react";
-import { Button, Input, Modal, Pagination, Select, Table, Tag, Tooltip } from "antd";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Button, Pagination, Segmented, Table, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
+import { useSearchParams } from "react-router-dom";
 import * as XLSX from "xlsx";
-import {
-  CheckCircle2,
-  Clock,
-  CreditCard,
-  Download,
-  Eye,
-  IndianRupee,
-  RefreshCw,
-  Search,
-  XCircle,
-} from "lucide-react";
-import { rideWalletApi, type RideRechargePaymentRow } from "../../api/rideWalletApi";
-import axios from "../../api/axios";
+import { AlertTriangle, Archive, CheckCircle2, CreditCard, Download, IndianRupee, RefreshCw, Wallet, X, XCircle } from "lucide-react";
+import axiosIns from "../../api/axios";
+import type { RideRechargePaymentRow } from "../../api/rideWalletApi";
 import { messageApi } from "../../utilities/antdStaticHolder";
+import { initialsOf } from "../../utils/initials";
+import { Badge, EmptyState, PageHeader, SearchInput, StatCard } from "../../components/ui";
+import PaymentDetail from "../../components/RechargePlans/PaymentDetail";
+import { OUTCOME, inr, num, outcomeOf, totalCredited } from "../../components/RechargePlans/paymentUtils";
 
-const formatINR = (val: number | string | null | undefined) => {
-  const num = Number(val || 0);
-  return `₹${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+type Source = "wallet" | "legacy";
+/** Server-side status filters, plus "stuck" which is worked out from loaded PAID rows. */
+type View = "ALL" | "PAID" | "stuck" | "PENDING" | "CREATED" | "FAILED" | "CANCELLED";
+
+const VIEWS: { key: View; label: string }[] = [
+  { key: "ALL", label: "All" },
+  { key: "PAID", label: "Paid" },
+  { key: "stuck", label: "Paid, not credited" },
+  { key: "PENDING", label: "Confirming" },
+  { key: "CREATED", label: "Not paid" },
+  { key: "FAILED", label: "Failed" },
+  { key: "CANCELLED", label: "Cancelled" },
+];
+
+const STUCK_SCAN = 500; // newest paid recharges checked for a missing wallet credit
+const EXPORT_MAX = 5000;
+
+type Stats = { total_actual_collected: number; total_ride_value_credited: number; paid_count: number; pending_count: number; failed_count: number };
+
+interface LegacyRow {
+  id: string | number;
+  driver_name?: string;
+  driver_phone?: string;
+  plan_name?: string;
+  amount?: number | string;
+  payment_status?: string;
+  razorpay_order_id?: string;
+  created_at: string;
+}
+
+const getPayments = async (params: Record<string, unknown>) => {
+  const res = await axiosIns.get("/api/ride-wallet/payments", { params, silent: true } as Parameters<typeof axiosIns.get>[1]);
+  return res.data?.data as { data: RideRechargePaymentRow[]; total: number; stats: Stats };
 };
 
 const RideRechargePaymentsPage: React.FC = () => {
-  const [viewMode, setViewMode] = useState<"RIDE_WALLET" | "LEGACY">("RIDE_WALLET");
-  const [rows, setRows] = useState<any[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [exporting, setExporting] = useState(false);
-
-  const [stats, setStats] = useState({
-    total_actual_collected: 0,
-    total_ride_value_credited: 0,
-    paid_count: 0,
-    pending_count: 0,
-    failed_count: 0,
-  });
-
+  const [source, setSource] = useState<Source>("wallet");
+  const [view, setView] = useState<View>("ALL");
+  const [searchParams] = useSearchParams();
+  const initialSearch = searchParams.get("search") || "";
+  const [search, setSearch] = useState(initialSearch);
+  const [debounced, setDebounced] = useState(initialSearch);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [detailModalRow, setDetailModalRow] = useState<RideRechargePaymentRow | null>(null);
+  const [pageSize, setPageSize] = useState(20);
+
+  const [rows, setRows] = useState<RideRechargePaymentRow[]>([]);
+  const [legacyRows, setLegacyRows] = useState<LegacyRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [stuck, setStuck] = useState<RideRechargePaymentRow[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [selected, setSelected] = useState<RideRechargePaymentRow | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     const t = setTimeout(() => {
-      setDebouncedSearch(searchTerm);
+      setDebounced(search.trim());
       setPage(1);
     }, 350);
     return () => clearTimeout(t);
-  }, [searchTerm]);
+  }, [search]);
 
-  const fetchPayments = async () => {
+  // Paid-but-not-credited check (the server can't filter on this, so scan the newest paid rows).
+  const scanStuck = useCallback(async () => {
     try {
-      setLoading(true);
-      if (viewMode === "RIDE_WALLET") {
-        const res = await rideWalletApi.getRechargePayments({
-          page,
-          limit: pageSize,
-          search: debouncedSearch,
-          status: statusFilter,
-        });
-        setRows(res.data || []);
-        setTotal(res.total || 0);
-        if (res.stats) {
-          setStats({
-            total_actual_collected: Number(res.stats.total_actual_collected || 0),
-            total_ride_value_credited: Number(res.stats.total_ride_value_credited || 0),
-            paid_count: Number(res.stats.paid_count || 0),
-            pending_count: Number(res.stats.pending_count || 0),
-            failed_count: Number(res.stats.failed_count || 0),
-          });
-        }
-      } else {
-        const res = await axios.get("/api/recharge-plans/payments", {
-          params: {
-            page,
-            limit: pageSize,
-            search: debouncedSearch,
-            status: statusFilter === "ALL" ? "" : statusFilter,
-          },
-        });
-        setRows(res.data?.data?.data || []);
-        setTotal(res.data?.data?.total || 0);
-      }
-    } catch (err: any) {
-      messageApi.error(err?.response?.data?.message || "Failed to fetch recharge payments");
-    } finally {
-      setLoading(false);
+      const res = await getPayments({ page: 1, limit: STUCK_SCAN, status: "PAID" });
+      setStuck((res?.data || []).filter((p) => p.wallet_credit_status !== "CREDITED"));
+    } catch {
+      setStuck(null);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, page, pageSize, debouncedSearch, statusFilter]);
+    if (source === "wallet") scanStuck();
+  }, [source, scanStuck, reloadKey]);
 
-  const handleExport = async () => {
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const run = async () => {
+      if (source === "legacy") {
+        const res = await axiosIns.get("/api/recharge-plans/payments", {
+          params: { page, limit: pageSize, search: debounced, status: "" },
+          silent: true,
+        } as Parameters<typeof axiosIns.get>[1]);
+        if (cancelled) return;
+        setLegacyRows(res.data?.data?.data || []);
+        setTotal(res.data?.data?.total || 0);
+        return;
+      }
+      if (view === "stuck") return; // rendered from the scan
+      const res = await getPayments({ page, limit: pageSize, search: debounced || undefined, status: view });
+      if (cancelled) return;
+      setRows(res?.data || []);
+      setTotal(res?.total || 0);
+      if (res?.stats) setStats(res.stats);
+    };
+    run()
+      .then(() => !cancelled && setFailed(false))
+      .catch(() => {
+        if (cancelled) return;
+        setFailed(true);
+        setRows([]);
+        setLegacyRows([]);
+        setTotal(0);
+      })
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [source, view, page, pageSize, debounced, reloadKey]);
+
+  useEffect(() => setPage(1), [view, source]);
+
+  const refresh = () => setReloadKey((k) => k + 1);
+
+  // The "stuck" view is client-side: search + paginate the scanned rows.
+  const stuckShown = useMemo(() => {
+    if (!stuck) return [];
+    const q = debounced.toLowerCase();
+    return q
+      ? stuck.filter((p) =>
+          [p.driver_name, p.driver_phone, p.t2d_id, p.gateway_order_id, p.gateway_payment_id].some((v) => (v || "").toLowerCase().includes(q)),
+        )
+      : stuck;
+  }, [stuck, debounced]);
+
+  const tableRows = view === "stuck" ? stuckShown.slice((page - 1) * pageSize, page * pageSize) : rows;
+  const tableTotal = view === "stuck" ? stuckShown.length : total;
+  const stuckCount = stuck?.length ?? 0;
+
+  const s = stats;
+  const finished = s ? s.paid_count + s.failed_count : 0;
+  const successRate = s && finished ? Math.round((s.paid_count / finished) * 100) : null;
+
+  const exportExcel = async () => {
+    setExporting(true);
     try {
-      setExporting(true);
-      const res = await rideWalletApi.getRechargePayments({
-        page: 1,
-        limit: 5000,
-        search: debouncedSearch,
-        status: statusFilter,
-      });
-      const exportRows = (res.data || []).map((p) => ({
-        Date: dayjs(p.created_at).format("YYYY-MM-DD HH:mm:ss"),
+      const list =
+        view === "stuck"
+          ? stuckShown
+          : (await getPayments({ page: 1, limit: EXPORT_MAX, search: debounced || undefined, status: view }))?.data || [];
+      const sheet = list.map((p) => ({
+        Date: dayjs(p.created_at).format("YYYY-MM-DD HH:mm"),
         Driver: p.driver_name || p.driver_id,
+        "T2D ID": p.t2d_id || "",
         Phone: p.driver_phone || "",
         Plan: p.plan_name || "",
-        Actual_Paid_INR: Number(p.actual_payment_amount),
-        Ride_Value_10x_INR: Number(p.ride_value),
-        Order_ID: p.gateway_order_id,
-        Payment_ID: p.gateway_payment_id || "",
-        Payment_Status: p.payment_status,
-        Wallet_Credit_Status: p.wallet_credit_status,
-        Signature_Verified: p.gateway_signature_verified ? "YES" : "NO",
+        Paid: num(p.actual_payment_amount),
+        "Ride value": num(p.ride_value),
+        "Offer bonus": num(p.bonus_ride_value),
+        "Offer code": p.promo_code || "",
+        "Total to wallet": totalCredited(p),
+        Outcome: OUTCOME[outcomeOf(p)].label,
+        "Payment status": p.payment_status,
+        "Wallet status": p.wallet_credit_status,
+        "Credited at": p.credited_at ? dayjs(p.credited_at).format("YYYY-MM-DD HH:mm") : "",
+        "Order ID": p.gateway_order_id,
+        "Payment ID": p.gateway_payment_id || "",
+        "Signature verified": p.gateway_signature_verified ? "Yes" : "No",
+        "Failure reason": p.failure_reason || "",
       }));
-      const ws = XLSX.utils.json_to_sheet(exportRows);
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "RechargePayments");
-      XLSX.writeFile(wb, `Ride_Recharge_Payments_${dayjs().format("YYYYMMDD_HHmm")}.xlsx`);
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheet), "Recharge payments");
+      XLSX.writeFile(wb, `Recharge_payments_${dayjs().format("YYYY-MM-DD")}.xlsx`);
+      messageApi.success(`Downloaded ${sheet.length} payment${sheet.length === 1 ? "" : "s"}`);
     } catch {
-      messageApi.error("Failed to export recharge payments");
+      messageApi.error("Couldn't build the download. Please try again.");
     } finally {
       setExporting(false);
     }
@@ -133,313 +190,307 @@ const RideRechargePaymentsPage: React.FC = () => {
 
   const columns: ColumnsType<RideRechargePaymentRow> = [
     {
+      title: "When",
+      key: "when",
+      width: 140,
+      render: (_, r) => (
+        <Tooltip title={dayjs(r.created_at).format("D MMM YYYY, h:mm:ss A")}>
+          <span className="text-[13px] text-gray-700 dark:text-gray-300">
+            {dayjs(r.created_at).isSame(dayjs(), "day") ? `Today, ${dayjs(r.created_at).format("h:mm A")}` : dayjs(r.created_at).format("D MMM, h:mm A")}
+          </span>
+        </Tooltip>
+      ),
+    },
+    {
+      title: "Driver",
+      key: "driver",
+      width: 220,
+      render: (_, r) => (
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-[11px] font-semibold text-gray-600 dark:bg-white/5 dark:text-gray-300">
+            {initialsOf(r.driver_name || "?")}
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-medium text-gray-900 dark:text-gray-100">{r.driver_name || "Unknown driver"}</p>
+            <p className="truncate text-[11px] text-gray-500 dark:text-gray-400">{r.t2d_id || r.driver_phone || "—"}</p>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "Plan",
+      key: "plan",
+      width: 150,
+      render: (_, r) => <span className="truncate text-[13px] text-gray-700 dark:text-gray-300">{r.plan_name || "—"}</span>,
+    },
+    {
+      title: <span className="block text-right">Paid</span>,
+      key: "paid",
+      width: 110,
+      render: (_, r) => <p className="text-right text-[13px] font-semibold tabular-nums text-gray-900 dark:text-white">{inr(r.actual_payment_amount)}</p>,
+    },
+    {
+      title: <span className="block text-right">To wallet</span>,
+      key: "wallet",
+      width: 150,
+      render: (_, r) => {
+        const bonus = num(r.bonus_ride_value);
+        return (
+          <div className="text-right">
+            <p className="text-[13px] font-semibold tabular-nums text-gray-900 dark:text-white">{inr(totalCredited(r))}</p>
+            {bonus > 0 && (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                incl. +{inr(bonus)} <span className="font-mono">{r.promo_code}</span>
+              </p>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      title: "Outcome",
+      key: "outcome",
+      width: 170,
+      render: (_, r) => {
+        const o = OUTCOME[outcomeOf(r)];
+        return (
+          <Tooltip title={r.failure_reason || o.hint}>
+            <span>
+              <Badge tone={o.tone} dot>
+                {o.label}
+              </Badge>
+            </span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: "Razorpay order",
+      key: "order",
+      width: 190,
+      render: (_, r) => <span className="truncate font-mono text-[11px] text-gray-500 dark:text-gray-400">{r.gateway_order_id}</span>,
+    },
+  ];
+
+  const legacyColumns: ColumnsType<LegacyRow> = [
+    { title: "When", key: "when", width: 150, render: (_, r) => <span className="text-[13px]">{dayjs(r.created_at).format("D MMM YYYY, h:mm A")}</span> },
+    {
       title: "Driver",
       key: "driver",
       render: (_, r) => (
         <div>
-          <div className="font-semibold text-slate-900 dark:text-white">
-            {r.driver_name || "Driver"}
-          </div>
-          <div className="text-xs text-slate-500">
-            {r.t2d_id || r.driver_id.slice(0, 8)} • {r.driver_phone || "-"}
-          </div>
+          <p className="text-[13px] font-medium text-gray-900 dark:text-gray-100">{r.driver_name || "Unknown driver"}</p>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">{r.driver_phone || "—"}</p>
         </div>
       ),
     },
-    {
-      title: "Recharge Plan",
-      key: "plan",
-      render: (_, r) => (
-        <div>
-          <div className="font-medium text-slate-800 dark:text-slate-100">
-            {r.plan_name || "Recharge Pack"}
-          </div>
-          <div className="text-xs text-slate-400">{Number(r.conversion_multiplier || 10)}x Ratio</div>
-        </div>
-      ),
-    },
-    {
-      title: "Actual Paid (Razorpay)",
-      dataIndex: "actual_payment_amount",
-      render: (val) => (
-        <span className="font-bold text-slate-900 dark:text-white">{formatINR(val)}</span>
-      ),
-    },
-    {
-      title: "10x Ride Value (+ Bonus)",
-      dataIndex: "ride_value",
-      render: (val, r) => (
-        <div>
-          <span className="font-extrabold text-emerald-600 dark:text-emerald-400">
-            {formatINR(val)}
-          </span>
-          {Number(r.bonus_ride_value || 0) > 0 && (
-            <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-              +{formatINR(r.bonus_ride_value)} ({r.promo_code || "PROMO"})
-            </div>
-          )}
-        </div>
-      ),
-    },
-    {
-      title: "Gateway References",
-      key: "gateway",
-      render: (_, r) => (
-        <div className="font-mono text-xs text-slate-600 dark:text-slate-300">
-          <div>Ord: {r.gateway_order_id}</div>
-          {r.gateway_payment_id && <div className="text-slate-400">Pay: {r.gateway_payment_id}</div>}
-        </div>
-      ),
-    },
-    {
-      title: "Payment / Credit Status",
-      key: "status",
-      render: (_, r) => (
-        <div className="flex flex-col gap-1 items-start">
-          <Tag
-            color={
-              r.payment_status === "PAID"
-                ? "green"
-                : r.payment_status === "FAILED" || r.payment_status === "CANCELLED"
-                  ? "red"
-                  : "gold"
-            }
-          >
-            {r.payment_status}
-          </Tag>
-          <Tag color={r.wallet_credit_status === "CREDITED" ? "blue" : "default"}>
-            Wallet: {r.wallet_credit_status}
-          </Tag>
-        </div>
-      ),
-    },
-    {
-      title: "Timestamp",
-      dataIndex: "created_at",
-      render: (val) => (
-        <span className="text-xs text-slate-500">
-          {dayjs(val).format("DD MMM YYYY, hh:mm A")}
-        </span>
-      ),
-    },
-    {
-      title: "Inspect",
-      key: "inspect",
-      width: 75,
-      render: (_, r) => (
-        <Tooltip title="Payment Details">
-          <Button
-            type="text"
-            icon={<Eye className="w-4 h-4" />}
-            onClick={() => setDetailModalRow(r)}
-          />
-        </Tooltip>
-      ),
-    },
+    { title: "Subscription plan", dataIndex: "plan_name", render: (v) => v || "—" },
+    { title: <span className="block text-right">Amount</span>, key: "amt", width: 120, render: (_, r) => <p className="text-right tabular-nums">{inr(r.amount)}</p> },
+    { title: "Status", key: "st", width: 120, render: (_, r) => <Badge tone="gray">{(r.payment_status || "—").toLowerCase()}</Badge> },
+    { title: "Order", key: "ord", render: (_, r) => <span className="font-mono text-[11px] text-gray-500">{r.razorpay_order_id || "—"}</span> },
   ];
 
-  const legacyColumns: ColumnsType<any> = [
-    {
-      title: "Driver",
-      render: (_, r) => (
-        <div>
-          <div className="font-semibold">{r.driver_name || "Driver"}</div>
-          <div className="text-xs text-slate-400">{r.driver_phone || "-"}</div>
-        </div>
-      ),
-    },
-    { title: "Legacy Plan", dataIndex: "plan_name" },
-    { title: "Amount", dataIndex: "amount", render: (v) => formatINR(v) },
-    { title: "Status", dataIndex: "payment_status", render: (v) => <Tag>{v}</Tag> },
-    { title: "Order ID", dataIndex: "razorpay_order_id" },
-    {
-      title: "Date",
-      dataIndex: "created_at",
-      render: (v) => dayjs(v).format("DD MMM YYYY, hh:mm A"),
-    },
-  ];
+  const hasFilters = view !== "ALL" || !!debounced;
 
   return (
-    <div className="w-full h-full overflow-y-auto p-4 md:p-6 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <CreditCard className="w-6 h-6 text-indigo-500" />
-            Recharge Payments History
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Actual Razorpay collections reconciled separately from 10x ride-value wallet credits.
-          </p>
-        </div>
+    <div className="vd-page">
+      <PageHeader
+        title="Recharge payments"
+        description="Every ride-wallet recharge: what the driver paid and what reached their wallet"
+        icon={<CreditCard size={20} />}
+        actions={
+          <>
+            <Segmented
+              value={source}
+              onChange={(v) => setSource(v as Source)}
+              options={[
+                { label: "Ride wallet", value: "wallet" },
+                { label: <span className="inline-flex items-center gap-1"><Archive size={13} /> Old subscriptions</span>, value: "legacy" },
+              ]}
+            />
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={refresh} />
+            </Tooltip>
+            {source === "wallet" && (
+              <Tooltip title={tableTotal ? `Download ${tableTotal > EXPORT_MAX ? `the newest ${EXPORT_MAX.toLocaleString("en-IN")}` : "these"} payments` : "Nothing to export"}>
+                <Button icon={<Download size={15} />} disabled={!tableTotal} loading={exporting} onClick={exportExcel}>
+                  Export
+                </Button>
+              </Tooltip>
+            )}
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="small"
-            type={viewMode === "RIDE_WALLET" ? "primary" : "default"}
-            onClick={() => {
-              setViewMode("RIDE_WALLET");
-              setPage(1);
-            }}
-          >
-            Ride Wallet Recharges
-          </Button>
-          <Button
-            size="small"
-            type={viewMode === "LEGACY" ? "primary" : "default"}
-            onClick={() => {
-              setViewMode("LEGACY");
-              setPage(1);
-            }}
-          >
-            Legacy Subscription Archive
-          </Button>
-          <Button icon={<RefreshCw className="w-4 h-4" />} onClick={fetchPayments} loading={loading}>
-            Refresh
-          </Button>
-          {viewMode === "RIDE_WALLET" && (
-            <Button
-              type="primary"
-              icon={<Download className="w-4 h-4" />}
-              loading={exporting}
-              onClick={handleExport}
-            >
-              Export Excel
-            </Button>
-          )}
-        </div>
-      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5 md:px-6">
+        {source === "wallet" && (
+          <>
+            <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
+              <StatCard label="Cash collected" value={s ? inr(s.total_actual_collected) : "—"} icon={<IndianRupee size={18} />} tone="brand" hint="Paid recharges, all time" loading={!s && loading} />
+              <StatCard
+                label="Ride value credited"
+                value={s ? inr(s.total_ride_value_credited) : "—"}
+                icon={<Wallet size={18} />}
+                tone="green"
+                hint="Plan value only, before offer bonuses"
+                loading={!s && loading}
+              />
+              <StatCard
+                label="Successful recharges"
+                value={s ? s.paid_count.toLocaleString("en-IN") : "—"}
+                icon={<CheckCircle2 size={18} />}
+                tone="gray"
+                hint={successRate != null ? `${successRate}% of finished payments succeed` : "All time"}
+                loading={!s && loading}
+              />
+              <StatCard
+                label="Paid, not credited"
+                value={stuck ? stuckCount : "—"}
+                icon={stuckCount ? <AlertTriangle size={18} /> : <XCircle size={18} />}
+                tone={stuckCount ? "red" : "gray"}
+                hint={stuck ? (stuckCount ? "Drivers waiting for their ride value" : `None in the newest ${STUCK_SCAN} paid`) : "Checking…"}
+                loading={stuck === null && loading}
+              />
+            </div>
 
-      {viewMode === "RIDE_WALLET" && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4">
-            <div className="text-xs font-medium text-slate-500">Total Cash Collected</div>
-            <div className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1 flex items-center gap-1">
-              <IndianRupee className="w-5 h-5" />
-              {stats.total_actual_collected.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-            </div>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4">
-            <div className="text-xs font-medium text-slate-500">10x Ride Value Credited</div>
-            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
-              {formatINR(stats.total_ride_value_credited)}
-            </div>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4">
-            <div className="text-xs font-medium text-slate-500">Successful Recharges</div>
-            <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1 flex items-center gap-2">
-              {stats.paid_count}
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-            </div>
-          </div>
-          <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4">
-            <div className="text-xs font-medium text-slate-500">Pending / Failed</div>
-            <div className="text-2xl font-bold text-slate-900 dark:text-white mt-1 flex items-center gap-3">
-              <span className="flex items-center gap-1 text-amber-600">
-                <Clock className="w-4 h-4" /> {stats.pending_count}
-              </span>
-              <span className="flex items-center gap-1 text-rose-600">
-                <XCircle className="w-4 h-4" /> {stats.failed_count}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-4 space-y-4">
-        <div className="flex flex-wrap gap-3 justify-between">
-          <Input
-            allowClear
-            prefix={<Search className="w-4 h-4 text-slate-400" />}
-            placeholder="Search driver, phone, order ID, payment ID..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="sm:max-w-sm"
-          />
-
-          <Select
-            value={statusFilter}
-            onChange={(val) => {
-              setStatusFilter(val);
-              setPage(1);
-            }}
-            style={{ width: 170 }}
-            options={[
-              { label: "All Statuses", value: "ALL" },
-              { label: "PAID", value: "PAID" },
-              { label: "PENDING", value: "PENDING" },
-              { label: "CREATED", value: "CREATED" },
-              { label: "FAILED", value: "FAILED" },
-            ]}
-          />
-        </div>
-
-        <Table
-          rowKey="id"
-          columns={viewMode === "RIDE_WALLET" ? columns : legacyColumns}
-          dataSource={rows}
-          loading={loading}
-          pagination={false}
-          scroll={{ x: 880 }}
-        />
-
-        <div className="flex justify-end pt-2">
-          <Pagination
-            current={page}
-            pageSize={pageSize}
-            total={total}
-            showSizeChanger
-            onChange={(p, ps) => {
-              setPage(p);
-              setPageSize(ps);
-            }}
-          />
-        </div>
-      </div>
-
-      <Modal
-        open={!!detailModalRow}
-        onCancel={() => setDetailModalRow(null)}
-        footer={null}
-        title="Recharge Payment Audit Record"
-      >
-        {detailModalRow && (
-          <div className="space-y-3 text-sm pt-2">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Driver</span>
-              <span className="font-semibold">{detailModalRow.driver_name}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Actual Amount Paid</span>
-              <span className="font-bold">{formatINR(detailModalRow.actual_payment_amount)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">10x Ride Value Credited</span>
-              <span className="font-extrabold text-emerald-600">
-                {formatINR(detailModalRow.ride_value)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Gateway Order ID</span>
-              <span className="font-mono text-xs">{detailModalRow.gateway_order_id}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Gateway Payment ID</span>
-              <span className="font-mono text-xs">{detailModalRow.gateway_payment_id || "-"}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Signature Verified</span>
-              <Tag color={detailModalRow.gateway_signature_verified ? "green" : "orange"}>
-                {detailModalRow.gateway_signature_verified ? "Verified" : "Pending / Unverified"}
-              </Tag>
-            </div>
-            {detailModalRow.failure_reason && (
-              <div className="p-2.5 rounded-lg bg-rose-50 text-rose-700 text-xs">
-                Failure Reason: {detailModalRow.failure_reason}
+            {stuckCount > 0 && view !== "stuck" && (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+                <span className="inline-flex items-center gap-2">
+                  <AlertTriangle size={16} /> {stuckCount} driver{stuckCount === 1 ? "" : "s"} paid but didn't get ride value in their wallet.
+                </span>
+                <Button size="small" danger onClick={() => setView("stuck")}>
+                  Review them
+                </Button>
               </div>
             )}
-          </div>
+          </>
         )}
-      </Modal>
+
+        <section className="vd-card flex min-h-[420px] flex-1 flex-col overflow-hidden">
+          {source === "wallet" && (
+            <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-gray-100 px-3 pt-3 dark:border-gray-800" role="tablist" aria-label="Payment outcome">
+              {VIEWS.map((v) => {
+                const on = view === v.key;
+                const count = v.key === "PAID" ? s?.paid_count : v.key === "stuck" ? stuck?.length : undefined;
+                const alarm = v.key === "stuck" && stuckCount > 0;
+                return (
+                  <button
+                    key={v.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={on}
+                    onClick={() => setView(v.key)}
+                    className={`relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-3 text-[13px] transition-colors ${
+                      on ? "font-semibold text-brand-700 dark:text-brand-300" : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                    }`}
+                  >
+                    {v.label}
+                    {count != null && (
+                      <span
+                        className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                          alarm
+                            ? "bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300"
+                            : on
+                              ? "bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-200"
+                              : "bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400"
+                        }`}
+                      >
+                        {count.toLocaleString("en-IN")}
+                      </span>
+                    )}
+                    {on && <span className="absolute -bottom-px left-2 right-2 h-[2px] rounded-full bg-brand-600 dark:bg-brand-400" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="vd-toolbar flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+            <SearchInput value={search} onChange={setSearch} placeholder="Search driver, phone, T2D ID, order or payment ID…" className="w-full sm:w-[360px]" />
+            {hasFilters && (
+              <Button
+                type="text"
+                icon={<X size={14} />}
+                onClick={() => {
+                  setView("ALL");
+                  setSearch("");
+                }}
+              >
+                Reset
+              </Button>
+            )}
+            {source === "legacy" && <span className="text-[12px] text-gray-500 dark:text-gray-400">Read-only archive from before ride-wallet recharges</span>}
+            {view === "stuck" && source === "wallet" && <span className="text-[12px] text-gray-500 dark:text-gray-400">From the newest {STUCK_SCAN} paid recharges</span>}
+          </div>
+
+          <div className="min-h-0 flex-1">
+            {source === "wallet" ? (
+              <Table
+                columns={columns}
+                dataSource={tableRows}
+                rowKey="id"
+                loading={view === "stuck" ? stuck === null : loading}
+                pagination={false}
+                tableLayout="fixed"
+                className="vd-table"
+                scroll={{ x: 1130, y: "calc(100vh - 520px)" }}
+                rowClassName={(r) => `cursor-pointer ${outcomeOf(r) === "stuck" ? "bg-red-50/40 dark:bg-red-500/[0.04]" : ""}`}
+                onRow={(r) => ({
+                  onClick: () => setSelected(r),
+                  onKeyDown: (e) => {
+                    if (e.key === "Enter") setSelected(r);
+                  },
+                  tabIndex: 0,
+                })}
+                locale={{
+                  emptyText: failed ? (
+                    <EmptyState icon={<AlertTriangle size={20} />} title="Couldn't load payments" description="The wallet service didn't respond." action={<Button onClick={refresh}>Try again</Button>} />
+                  ) : view === "stuck" && !debounced ? (
+                    <EmptyState icon={<CheckCircle2 size={20} />} title="Every paid recharge reached its wallet" description={`Checked the newest ${STUCK_SCAN} paid recharges.`} />
+                  ) : hasFilters ? (
+                    <EmptyState icon={<CreditCard size={20} />} title="Nothing matches" description="Try another tab or search." />
+                  ) : (
+                    <EmptyState icon={<CreditCard size={20} />} title="No recharges yet" description="Payments show up here as soon as a driver opens checkout." />
+                  ),
+                }}
+              />
+            ) : (
+              <Table
+                columns={legacyColumns}
+                dataSource={legacyRows}
+                rowKey="id"
+                loading={loading}
+                pagination={false}
+                className="vd-table"
+                scroll={{ x: 860, y: "calc(100vh - 380px)" }}
+                locale={{ emptyText: <EmptyState icon={<Archive size={20} />} title={failed ? "Couldn't load the archive" : "No old subscription payments"} /> }}
+              />
+            )}
+          </div>
+
+          {tableTotal > 0 && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-4 py-2.5 dark:border-gray-800">
+              <span className="text-[12px] text-gray-500 dark:text-gray-400">
+                {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, tableTotal)} of {tableTotal.toLocaleString("en-IN")}
+              </span>
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={tableTotal}
+                size="small"
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                onChange={(p, ps) => {
+                  setPage(ps !== pageSize ? 1 : p);
+                  setPageSize(ps);
+                }}
+              />
+            </div>
+          )}
+        </section>
+      </div>
+
+      <PaymentDetail row={selected} onClose={() => setSelected(null)} />
     </div>
   );
 };

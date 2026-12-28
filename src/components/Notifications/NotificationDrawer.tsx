@@ -1,384 +1,265 @@
 import React, { useEffect } from "react";
 import dayjs from "dayjs";
-import { Drawer, Form, Input, Select, Button, Typography } from "antd";
-import {
-  BellOutlined,
-  UserOutlined,
-  TagOutlined,
-  CloseOutlined,
-  CheckCircleOutlined,
-} from "@ant-design/icons";
-import { useAppSelector } from "../../store/hooks";
+import { Button, Drawer, Form, Input, Select } from "antd";
+import { Bell, Lock, X } from "lucide-react";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import { useHasPermission } from "../../hooks/usePermission";
+import { fetchCoupons } from "../../store/slices/couponSlice";
+import { fetchPromos } from "../../store/slices/promoSlice";
+import { fetchCustomers } from "../../store/slices/customerSlice";
+import { fetchDrivers } from "../../store/slices/driverSlice";
+import type { Notification } from "../../store/slices/notificationSlice";
+import PushPreview from "./PushPreview";
+import AudiencePicker from "./AudiencePicker";
+import { BODY_MAX, TITLE_MAX, who, type Audience, type PersonOption, type Target } from "./notificationUtils";
 
-const { Title, Text } = Typography;
+export interface ComposerValues {
+  title: string;
+  body: string;
+  target_audience: Audience;
+  specific_user_id?: string[] | null;
+  attached_offer?: string | number | null;
+  coupon_code?: string | null;
+  promo_code?: string | null;
+}
 
-interface NotificationDrawerProps {
+interface Props {
   visible: boolean;
   onClose: () => void;
-  onSubmit: (values: any) => void;
-  initialValues?: any | null;
-  defaultTarget?: "CUSTOMER" | "DRIVER";
+  onSubmit: (values: ComposerValues) => void;
+  /** Existing notification to edit; or a draft (no id) to prefill, e.g. a duplicate. */
+  initialValues?: Partial<Notification> | null;
+  defaultTarget?: Target;
   loading?: boolean;
 }
 
-const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
-  visible,
-  onClose,
-  onSubmit,
-  initialValues,
-  defaultTarget = "CUSTOMER",
-  loading,
-}) => {
-  const [form] = Form.useForm();
-  const { coupons } = useAppSelector((state) => state.coupon);
-  const { promos } = useAppSelector((state) => state.promo);
-  const { customers } = useAppSelector((state) => state.customers);
-  const { drivers } = useAppSelector((state) => state.drivers);
+type Offer = { id: string | number; code: string; disabled: boolean; note?: string };
 
+const Counter = ({ value, max }: { value?: string; max: number }) => {
+  const n = value?.length || 0;
+  return <span className={`text-[11.5px] tabular-nums ${n > max ? "text-rose-600" : n > max * 0.85 ? "text-amber-600" : "text-gray-400"}`}>{n}/{max}</span>;
+};
+
+const NotificationDrawer: React.FC<Props> = ({ visible, onClose, onSubmit, initialValues, defaultTarget = "CUSTOMER", loading }) => {
+  const dispatch = useAppDispatch();
+  const [form] = Form.useForm<ComposerValues>();
+  const { coupons } = useAppSelector((s) => s.coupon);
+  const { promos } = useAppSelector((s) => s.promo);
+  const { customers } = useAppSelector((s) => s.customers);
+  const { drivers } = useAppSelector((s) => s.drivers);
+  const role = useAppSelector((s) => s.auth.role);
+  const isSuperAdmin = role === "super_admin";
   const canCreate = useHasPermission("notifications", "create");
   const canUpdate = useHasPermission("notifications", "update");
-  const { role } = useAppSelector((state) => state.auth);
-  const isSuperAdmin = role === "super_admin";
-  const isAllowed = isSuperAdmin || (initialValues ? canUpdate : canCreate);
+  const hasCouponsRead = useHasPermission("coupons", "read");
+  const hasPromosRead = useHasPermission("promos", "read");
+  const hasCustomersRead = useHasPermission("customers", "read");
+  const hasDriversRead = useHasPermission("drivers", "read");
+
+  const editing = !!initialValues?.id;
+  const isAllowed = isSuperAdmin || (editing ? canUpdate : canCreate);
+  const isCustomer = defaultTarget === "CUSTOMER";
+
+  const title = Form.useWatch("title", form);
+  const body = Form.useWatch("body", form);
+  const audience = Form.useWatch("target_audience", form);
+  const offerId = Form.useWatch("attached_offer", form);
+
+  // Load what the form needs, only when it opens / needs it.
+  useEffect(() => {
+    if (!visible) return;
+    if (isCustomer && !coupons.length && (isSuperAdmin || hasCouponsRead)) dispatch(fetchCoupons());
+    if (!isCustomer && !promos.length && (isSuperAdmin || hasPromosRead)) dispatch(fetchPromos());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, isCustomer]);
 
   useEffect(() => {
-    if (visible) {
-      if (initialValues) {
-        // Find ID if only code is present
-        let attachedOfferId =
-          initialValues.attached_offer || initialValues.coupon_id || initialValues.promo_id;
+    if (!visible || audience !== "SPECIFIC") return;
+    if (isCustomer && !customers.length && (isSuperAdmin || hasCustomersRead)) dispatch(fetchCustomers());
+    if (!isCustomer && !drivers.length && (isSuperAdmin || hasDriversRead)) dispatch(fetchDrivers());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, audience, isCustomer]);
 
-        if (!attachedOfferId) {
-          if (initialValues.coupon_code) {
-            attachedOfferId = coupons.find((c: any) => c.code === initialValues.coupon_code)?.id;
-          } else if (initialValues.promo_code) {
-            attachedOfferId = promos.find((p: any) => p.code === initialValues.promo_code)?.id;
-          }
-        }
-
-        form.setFieldsValue({
-          ...initialValues,
-          attached_offer: attachedOfferId,
-          specific_user_id: initialValues.specific_user_id || null,
-        });
-      } else {
-        form.resetFields();
-        form.setFieldsValue({
-          target_audience: "ALL",
-        });
-      }
+  useEffect(() => {
+    if (!visible) return;
+    if (initialValues) {
+      let attached = (initialValues as { attached_offer?: string | null }).attached_offer ?? null;
+      if (!attached && initialValues.coupon_code) attached = coupons.find((c) => c.code === initialValues.coupon_code)?.id ?? null;
+      if (!attached && initialValues.promo_code) attached = (promos.find((p) => p.code === initialValues.promo_code)?.id as unknown as string) ?? null;
+      form.setFieldsValue({
+        title: initialValues.title,
+        body: initialValues.body,
+        target_audience: initialValues.target_audience || "ALL",
+        specific_user_id: initialValues.specific_user_id || [],
+        attached_offer: attached,
+        coupon_code: initialValues.coupon_code ?? null,
+        promo_code: initialValues.promo_code ?? null,
+      });
+    } else {
+      form.resetFields();
+      form.setFieldsValue({ target_audience: "ALL", specific_user_id: [] });
     }
   }, [visible, initialValues, form, coupons, promos]);
 
-  const handleFinish = (values: any) => {
-    onSubmit(values);
+  const offers: Offer[] = isCustomer
+    ? coupons.map((c) => {
+        const expired = !!c.valid_until && dayjs(c.valid_until).isBefore(dayjs());
+        return { id: c.id, code: c.code, disabled: !c.is_active || expired, note: !c.is_active ? "Off" : expired ? "Expired" : undefined };
+      })
+    : promos.map((p) => {
+        const expired = !!p.expiry_date && dayjs(p.expiry_date).isBefore(dayjs());
+        return { id: p.id, code: p.code, disabled: !p.is_active || expired, note: !p.is_active ? "Off" : expired ? "Expired" : undefined };
+      });
+
+  const onOfferChange = (id: string | number | null) => {
+    const o = offers.find((x) => x.id === id);
+    form.setFieldsValue(isCustomer ? { coupon_code: o?.code ?? null, promo_code: null } : { promo_code: o?.code ?? null, coupon_code: null });
   };
 
-  const handleOfferChange = (id: string | null) => {
-    if (!id) {
-      form.setFieldsValue({ coupon_code: null, promo_code: null });
-      return;
-    }
-    form.setFieldsValue({ attached_offer: id });
-
-    if (defaultTarget === "CUSTOMER") {
-      const selected = coupons.find((c: any) => c.id === id);
-      form.setFieldsValue({ coupon_code: selected?.code || null, promo_code: null });
-    } else {
-      const selected = promos.find((p: any) => p.id === id);
-      form.setFieldsValue({ promo_code: selected?.code || null, coupon_code: null });
-    }
-  };
-
-  const usersList = defaultTarget === "CUSTOMER" ? customers : drivers;
+  const people = (isCustomer ? customers : drivers) as unknown as PersonOption[];
+  const offerCode = offers.find((o) => o.id === offerId)?.code ?? null;
 
   return (
     <Drawer
-      placement="right"
-      width={500}
-      onClose={onClose}
       open={visible}
+      onClose={onClose}
+      placement="right"
+      width="min(920px, 100vw)"
       closable={false}
-      rootClassName="dark-drawer compact-notification-drawer"
-      styles={{
-        header: { display: "none" },
-        body: { padding: 0 },
-        footer: { padding: "8px 16px" },
-      }}
+      destroyOnClose
+      styles={{ header: { display: "none" }, body: { padding: 0 } }}
       footer={
-        <div className="flex justify-end gap-2 px-1">
-          <Button
-            onClick={onClose}
-            className="rounded-none h-8 px-4 font-bold text-gray-400 hover:text-gray-600 border-gray-200 transition-all text-xs"
-          >
-            {isAllowed ? "Cancel" : "Close"}
-          </Button>
-          {isAllowed && (
-            <Button
-              type="primary"
-              onClick={() => form.submit()}
-              loading={loading}
-              icon={<CheckCircleOutlined />}
-              className="rounded-none h-8 px-6 font-bold !bg-blue-600 hover:!bg-blue-700 border-none flex items-center gap-1.5 text-xs"
-            >
-              {initialValues ? "Update Notification" : "Create Notification"}
-            </Button>
-          )}
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[12px] text-gray-500 dark:text-gray-400">{isAllowed ? "Saving doesn't send it — use Send from the list when you're ready." : ""}</span>
+          <div className="flex gap-2">
+            <Button onClick={onClose}>{isAllowed ? "Cancel" : "Close"}</Button>
+            {isAllowed && (
+              <Button type="primary" loading={loading} onClick={() => form.submit()}>
+                {editing ? "Save changes" : "Save notification"}
+              </Button>
+            )}
+          </div>
         </div>
       }
     >
-      {/* ─── Immersive Header ─────────────────────────────────────────── */}
-      <div className="relative overflow-hidden pt-4 pb-2 px-4 bg-white dark:bg-slate-800 border-b border-gray-100 dark:border-slate-700">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-blue-600/5 rounded-full -translate-y-12 translate-x-12" />
+      <div className="h-full flex flex-col">
+        <header className="shrink-0 flex items-start gap-3 px-5 py-4 border-b border-gray-100 dark:border-gray-800">
+          <span className="w-9 h-9 rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-300 flex items-center justify-center shrink-0">
+            <Bell size={17} />
+          </span>
+          <div className="flex-1 min-w-0">
+            <h2 className="m-0 text-[16px] font-semibold text-gray-900 dark:text-gray-50">
+              {editing ? (isAllowed ? "Edit notification" : "Notification") : "New notification"}
+            </h2>
+            <p className="m-0 text-[12.5px] text-gray-500 dark:text-gray-400">Push message to {who(defaultTarget)}</p>
+          </div>
+          <Button type="text" aria-label="Close" icon={<X size={18} />} onClick={onClose} />
+        </header>
 
-        <div className="flex justify-between items-start relative z-10">
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <div className="relative w-9 h-9 bg-blue-50 dark:bg-blue-500/10 border border-white dark:border-slate-800 flex items-center justify-center rounded-none text-blue-600 dark:text-blue-400 text-base shadow-sm">
-                <BellOutlined />
-              </div>
-            </div>
-            <div>
-              <Title
-                level={4}
-                className="!m-0 !mb-0.5 font-extrabold text-gray-800 dark:text-slate-100 tracking-tight"
+        <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-6 p-5">
+            <Form form={form} layout="vertical" requiredMark={false} disabled={!isAllowed} onFinish={onSubmit} className="min-w-0">
+              {!isAllowed && (
+                <p className="m-0 mb-4 flex items-center gap-2 rounded-lg bg-gray-50 dark:bg-white/[0.03] px-3 py-2 text-[12.5px] text-gray-600 dark:text-gray-300">
+                  <Lock size={13} /> You can view this notification but not change it.
+                </p>
+              )}
+              <Form.Item name="coupon_code" hidden>
+                <Input />
+              </Form.Item>
+              <Form.Item name="promo_code" hidden>
+                <Input />
+              </Form.Item>
+
+              <h3 className="m-0 mb-2 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Message</h3>
+              <Form.Item
+                name="title"
+                label={
+                  <span className="flex w-full justify-between gap-2">
+                    Title <Counter value={title} max={TITLE_MAX} />
+                  </span>
+                }
+                rules={[
+                  { required: true, whitespace: true, message: "Add a title" },
+                  { max: TITLE_MAX, message: `Keep it under ${TITLE_MAX} characters` },
+                ]}
+                className="[&_.ant-form-item-label>label]:w-full"
               >
-                {initialValues
-                  ? isAllowed
-                    ? "Edit Notification"
-                    : "View Notification"
-                  : "Compose Notification"}
-              </Title>
-              <Text className="text-gray-450 dark:text-slate-500 font-bold text-[9px] uppercase tracking-widest">
-                Push Campaigns & Outreach
-              </Text>
-            </div>
-          </div>
-          <Button
-            type="text"
-            icon={<CloseOutlined className="text-gray-400" />}
-            onClick={onClose}
-            className="hover:bg-gray-100 dark:hover:bg-slate-700 rounded-none h-7 w-7 flex items-center justify-center"
-          />
-        </div>
-      </div>
+                <Input placeholder="e.g. Weekend rides, 20% off" maxLength={TITLE_MAX + 20} />
+              </Form.Item>
+              <Form.Item
+                name="body"
+                label={
+                  <span className="flex w-full justify-between gap-2">
+                    Message <Counter value={body} max={BODY_MAX} />
+                  </span>
+                }
+                rules={[
+                  { required: true, whitespace: true, message: "Write the message" },
+                  { max: BODY_MAX, message: `Keep it under ${BODY_MAX} characters` },
+                ]}
+                className="[&_.ant-form-item-label>label]:w-full"
+              >
+                <Input.TextArea rows={4} placeholder="What should they know? One clear action works best." maxLength={BODY_MAX + 60} />
+              </Form.Item>
 
-      <Form
-        form={form}
-        layout="vertical"
-        onFinish={handleFinish}
-        className="pt-2 pb-4 space-y-2"
-        requiredMark={false}
-        disabled={!isAllowed}
-      >
-        {/* Hidden Fields for codes */}
-        <Form.Item name="coupon_code" noStyle>
-          <input type="hidden" />
-        </Form.Item>
-        <Form.Item name="promo_code" noStyle>
-          <input type="hidden" />
-        </Form.Item>
-
-        {/* Content Section */}
-        <div className="bg-white dark:bg-slate-800/50 p-3 border border-gray-100 dark:border-slate-700 shadow-sm space-y-1 mx-3.5 mt-2.5 rounded-none">
-          <div className="flex items-center gap-2 mb-1.5">
-            <div className="w-5 h-5 rounded-none bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-500 dark:text-blue-400">
-              <BellOutlined className="text-[10px]" />
-            </div>
-            <span className="text-[10px] font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Message Content
-            </span>
-          </div>
-
-          <Form.Item
-            name="title"
-            label={
-              <span className="text-[9px] uppercase tracking-wider font-bold text-gray-400">
-                Notification Title
-              </span>
-            }
-            rules={[{ required: true, message: "Title is required" }]}
-            className="!mb-1.5"
-          >
-            <Input
-              placeholder="e.g. Special Weekend Offer!"
-              className="rounded-none font-bold border-gray-200 focus:border-blue-500 transition-all text-xs h-8"
-            />
-          </Form.Item>
-
-          <Form.Item
-            name="body"
-            label={
-              <span className="text-[9px] uppercase tracking-wider font-bold text-gray-400">
-                Message Body
-              </span>
-            }
-            rules={[{ required: true, message: "Message body is required" }]}
-            className="!mb-1.5"
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder="Type your message here..."
-              className="rounded-none border-gray-200 focus:border-blue-500 transition-all font-medium text-xs"
-            />
-          </Form.Item>
-        </div>
-
-        {/* Audience Section */}
-        <div className="bg-white dark:bg-slate-800/50 p-3 border border-gray-100 dark:border-slate-700 shadow-sm space-y-1 mx-3.5 rounded-none">
-          <div className="flex items-center gap-2 mb-1.5">
-            <div className="w-5 h-5 rounded-none bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center text-amber-500 dark:text-amber-400">
-              <UserOutlined className="text-[10px]" />
-            </div>
-            <span className="text-[10px] font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Target Audience
-            </span>
-          </div>
-
-          <Form.Item
-            name="target_audience"
-            label={
-              <span className="text-[9px] uppercase tracking-wider font-bold text-gray-400">
-                Who should receive this?
-              </span>
-            }
-            rules={[{ required: true }]}
-            className="!mb-1.5"
-          >
-            <Select className="premium-select rounded-none w-full text-xs h-8">
-              <Select.Option value="ALL">
-                For All {defaultTarget === "CUSTOMER" ? "Customers" : "Drivers"}
-              </Select.Option>
-              <Select.Option value="TOP_RIDE">
-                For Top {defaultTarget === "CUSTOMER" ? "Riders" : "Drivers"}
-              </Select.Option>
-              <Select.Option value="LOW_RIDE">
-                For Low {defaultTarget === "CUSTOMER" ? "Riders" : "Drivers"}
-              </Select.Option>
-              <Select.Option value="SPECIFIC">For Specific Users</Select.Option>
-            </Select>
-          </Form.Item>
-
-          <Form.Item
-            noStyle
-            shouldUpdate={(prevValues, currentValues) =>
-              prevValues.target_audience !== currentValues.target_audience
-            }
-          >
-            {({ getFieldValue }) =>
-              getFieldValue("target_audience") === "SPECIFIC" && (
+              <h3 className="m-0 mb-2 mt-2 text-[13px] font-semibold text-gray-900 dark:text-gray-50">Who gets it</h3>
+              <Form.Item name="target_audience" rules={[{ required: true }]} className="!mb-3">
+                <AudiencePicker target={defaultTarget} disabled={!isAllowed} />
+              </Form.Item>
+              {audience === "SPECIFIC" && (
                 <Form.Item
                   name="specific_user_id"
-                  label={
-                    <span className="text-[9px] uppercase tracking-wider font-bold text-gray-400">
-                      Select Users
-                    </span>
-                  }
-                  rules={[{ required: true, message: "Please select at least one user" }]}
-                  className="!mb-1.5"
+                  label={`Choose ${who(defaultTarget)}`}
+                  rules={[{ required: true, type: "array", min: 1, message: `Pick at least one ${who(defaultTarget, false)}` }]}
                 >
                   <Select
                     mode="multiple"
-                    placeholder="Search and select users"
-                    className="premium-select rounded-none w-full text-xs"
-                    optionFilterProp="children"
-                  >
-                    {usersList.map((user: any) => (
-                      <Select.Option key={user.id} value={user.id}>
-                        {user.full_name || user.name} ({user.phone_number})
-                      </Select.Option>
-                    ))}
-                  </Select>
+                    showSearch
+                    placeholder="Search by name or phone"
+                    optionFilterProp="label"
+                    maxTagCount="responsive"
+                    loading={!people.length}
+                    options={people.map((p) => ({ value: p.id, label: `${p.full_name || p.name || "Unnamed"}${p.phone_number ? ` · ${p.phone_number}` : ""}` }))}
+                  />
                 </Form.Item>
-              )
-            }
-          </Form.Item>
-        </div>
+              )}
 
-        {/* Optional Attachments */}
-        <div className="bg-white dark:bg-slate-800/50 p-3 border border-gray-100 dark:border-slate-700 shadow-sm space-y-1 mx-3.5 mb-3 rounded-none">
-          <div className="flex items-center gap-2 mb-1.5">
-            <div className="w-5 h-5 rounded-none bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center text-emerald-500 dark:text-emerald-400">
-              <TagOutlined className="text-[10px]" />
-            </div>
-            <span className="text-[10px] font-extrabold text-gray-800 dark:text-slate-200 uppercase tracking-tight">
-              Optional Attachments
-            </span>
+              <h3 className="m-0 mb-2 mt-2 text-[13px] font-semibold text-gray-900 dark:text-gray-50">
+                Attach a {isCustomer ? "coupon" : "promo"} <span className="font-normal text-gray-400">(optional)</span>
+              </h3>
+              <Form.Item name="attached_offer" extra={`Tapping the notification opens this ${isCustomer ? "coupon" : "promo"}.`}>
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder={`No ${isCustomer ? "coupon" : "promo"}`}
+                  optionFilterProp="label"
+                  onChange={onOfferChange}
+                  options={offers.map((o) => ({
+                    value: o.id,
+                    label: o.code,
+                    disabled: o.disabled,
+                  }))}
+                  optionRender={(opt) => {
+                    const o = offers.find((x) => x.id === opt.value);
+                    return (
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[12.5px]">{o?.code}</span>
+                        {o?.note && <span className="text-[11px] text-gray-400">{o.note}</span>}
+                      </span>
+                    );
+                  }}
+                />
+              </Form.Item>
+            </Form>
+
+            <aside className="lg:sticky lg:top-0 self-start">
+              <p className="m-0 mb-2 text-[12px] font-medium text-gray-500 dark:text-gray-400">How it looks</p>
+              <PushPreview title={title} body={body} offer={offerCode} />
+            </aside>
           </div>
-
-          <Form.Item
-            name="attached_offer"
-            label={
-              <span className="text-[9px] uppercase tracking-wider font-bold text-gray-400">
-                Attach {defaultTarget === "CUSTOMER" ? "Coupon" : "Promo"}
-              </span>
-            }
-            className="!mb-1.5"
-          >
-            <Select
-              className="premium-select rounded-none w-full text-xs h-8"
-              placeholder={`Select a ${defaultTarget === "CUSTOMER" ? "Coupon" : "Promo"} to attach`}
-              allowClear
-              onChange={handleOfferChange}
-              showSearch
-              optionFilterProp="children"
-            >
-              {defaultTarget === "CUSTOMER"
-                ? coupons.map((c: any) => {
-                    const isExpired =
-                      !c.is_active || (c.valid_until && dayjs(c.valid_until).isBefore(dayjs()));
-                    const statusText = !c.is_active ? "Disabled" : "Expired";
-                    return (
-                      <Select.Option key={c.id} value={c.id} disabled={isExpired}>
-                        <div className="flex justify-between items-center text-xs">
-                          <span>{c.code}</span>
-                          {isExpired && (
-                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-red-50 dark:bg-red-500/10 text-red-500 dark:text-red-400 font-bold uppercase">
-                              {statusText}
-                            </span>
-                          )}
-                        </div>
-                      </Select.Option>
-                    );
-                  })
-                : promos.map((p: any) => {
-                    const isExpired =
-                      !p.is_active || (p.expiry_date && dayjs(p.expiry_date).isBefore(dayjs()));
-                    const statusText = !p.is_active ? "Disabled" : "Expired";
-                    return (
-                      <Select.Option key={p.id} value={p.id} disabled={isExpired}>
-                        <div className="flex justify-between items-center text-xs">
-                          <span>{p.code}</span>
-                          {isExpired && (
-                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-red-50 dark:bg-red-500/10 text-red-500 dark:text-red-400 font-bold uppercase">
-                              {statusText}
-                            </span>
-                          )}
-                        </div>
-                      </Select.Option>
-                    );
-                  })}
-            </Select>
-          </Form.Item>
-          <Text className="text-[9px] text-gray-400 dark:text-slate-500 italic block mt-0.5">
-            * Users will be redirected to this offer when they click the notification.
-          </Text>
         </div>
-      </Form>
-
-      <style>{`
-        .compact-notification-drawer .ant-drawer-content-wrapper,
-        .compact-notification-drawer .ant-drawer-content {
-          border-radius: 0px !important;
-        }
-        .compact-notification-drawer .ant-input,
-        .compact-notification-drawer .ant-input-affix-wrapper,
-        .compact-notification-drawer .ant-select-selector,
-        .compact-notification-drawer .ant-btn {
-          border-radius: 0px !important;
-        }
-      `}</style>
+      </div>
     </Drawer>
   );
 };

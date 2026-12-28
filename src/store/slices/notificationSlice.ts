@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface Notification {
   id: string;
@@ -40,7 +41,8 @@ export const fetchNotifications = createAsyncThunk(
         `/api/notification-management?target_type=${target_type}`,
       );
       return response.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch notifications");
     }
   },
@@ -57,7 +59,8 @@ export const createNotification = createAsyncThunk(
       await new Promise((resolve) => setTimeout(resolve, 600));
       dispatch(fetchNotifications(notificationData.target_type));
       return response.data || { success: true, message: "Notification created" };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to create notification");
     }
   },
@@ -82,7 +85,8 @@ export const updateNotification = createAsyncThunk(
         dispatch(fetchNotifications(notificationData.target_type));
       }
       return response.data || { success: true, message: "Notification updated" };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update notification");
     }
   },
@@ -102,7 +106,8 @@ export const deleteNotification = createAsyncThunk(
       await new Promise((resolve) => setTimeout(resolve, 600));
       dispatch(fetchNotifications(target_type));
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete notification");
     }
   },

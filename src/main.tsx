@@ -6,6 +6,18 @@ import "./index.css";
 import { store } from "./store";
 import { SocketProvider } from "./contexts/SocketProvider";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import AuthTransitionLoader from "./components/AuthTransitionLoader";
+import { initMonitoring, setMonitoringUser } from "./monitoring";
+
+initMonitoring();
+let monitoredUser: string | undefined;
+store.subscribe(() => {
+  const id = store.getState().auth.currentUser?.id;
+  if (id !== monitoredUser) {
+    monitoredUser = id;
+    setMonitoringUser(id);
+  }
+});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
@@ -13,6 +25,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <SocketProvider>
         <ThemeProvider>
           <App />
+          <AuthTransitionLoader />
         </ThemeProvider>
       </SocketProvider>
     </Provider>

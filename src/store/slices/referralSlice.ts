@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, type PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface ReferralConfig {
   id: string;
@@ -50,7 +51,8 @@ export const fetchReferralConfigs = createAsyncThunk(
     try {
       const response = await axiosIns.get("/api/referrals");
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch referral configs");
     }
   },
@@ -63,7 +65,8 @@ export const addReferralConfig = createAsyncThunk(
       const response = await axiosIns.post("/api/referrals", payload);
       dispatch(fetchReferralConfigs());
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to add referral config");
     }
   },
@@ -79,7 +82,8 @@ export const updateReferralConfig = createAsyncThunk(
       const response = await axiosIns.patch(`/api/referrals/${id}`, data);
       dispatch(fetchReferralConfigs());
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update referral config");
     }
   },
@@ -92,7 +96,8 @@ export const deleteReferralConfig = createAsyncThunk(
       await axiosIns.delete(`/api/referrals/${id}`);
       dispatch(fetchReferralConfigs());
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete referral config");
     }
   },
@@ -104,7 +109,8 @@ export const fetchReferralLogs = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/referrals/logs?user_type=${userType}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch referral logs");
     }
   },

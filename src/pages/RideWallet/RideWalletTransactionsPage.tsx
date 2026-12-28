@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { Download, History, RefreshCw, Search } from "lucide-react";
 import { rideWalletApi, type RideWalletTransactionRow } from "../../api/rideWalletApi";
 import { messageApi } from "../../utilities/antdStaticHolder";
+import { asApiError } from "../../utils/apiError";
 
 const formatINR = (val: number | string | null | undefined) => {
   const num = Number(val || 0);
@@ -45,7 +46,8 @@ const RideWalletTransactionsPage: React.FC = () => {
       });
       setRows(res.data || []);
       setTotal(res.total || 0);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = asApiError(caught);
       messageApi.error(err?.response?.data?.message || "Failed to fetch ride wallet ledger");
     } finally {
       setLoading(false);
@@ -87,7 +89,7 @@ const RideWalletTransactionsPage: React.FC = () => {
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "RideWalletLedger");
       XLSX.writeFile(wb, `Ride_Wallet_Ledger_${dayjs().format("YYYYMMDD_HHmm")}.xlsx`);
-    } catch (err: any) {
+    } catch {
       messageApi.error("Failed to export ledger");
     } finally {
       setExporting(false);

@@ -1,971 +1,849 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App as AntdApp, Avatar, Button, Checkbox, Dropdown, Input, Modal, Tooltip, type MenuProps } from "antd";
+import dayjs from "dayjs";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Layout,
-  Tag,
-  Button,
-  Typography,
-  Input,
-  Space,
-  Spin,
-  Tooltip,
-} from "antd";
-import { useSearchParams } from "react-router-dom";
-import {
-  MessageOutlined,
-  SendOutlined,
-  SearchOutlined,
-  UserOutlined,
-  CustomerServiceOutlined,
-  ClockCircleOutlined,
-  HistoryOutlined,
-  ReloadOutlined,
-} from "@ant-design/icons";
-import { Headset } from "lucide-react";
-import axiosIns from "../api/axios";
+  AlertTriangle,
+  ArrowLeft,
+  ChartColumn,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  FileText,
+  Headset,
+  HelpCircle,
+  MessageSquare,
+  MessageSquareReply,
+  PanelRightClose,
+  PanelRightOpen,
+  Phone,
+  RefreshCw,
+  SendHorizontal,
+  UserCheck,
+  UserX,
+} from "lucide-react";
 import { useSocket } from "../hooks/useSocket";
 import { useAppSelector } from "../store/hooks";
-import dayjs from "dayjs";
+import { useHasPermission } from "../hooks/usePermission";
+import { messageApi } from "../utilities/antdStaticHolder";
+import { initialsOf } from "../utils/initials";
+import { supportApi, type InboxSide, type ManagePatch } from "../api/supportApi";
+import { EmptyState, PageHeader, SearchInput, SegmentedTabs, StatTab, type Tone } from "../components/ui";
+import TicketList from "../components/Support/TicketList";
+import ChatThread from "../components/Support/ChatThread";
+import TicketDetails from "../components/Support/TicketDetails";
+import AssignMenu from "../components/Support/AssignMenu";
+import {
+  CLOSING_MESSAGE,
+  MORE_INFO_MESSAGE,
+  apiSide,
+  isOpen,
+  isPersonSender,
+  minutesLabel,
+  needsReply,
+  personOf,
+  quickReplies,
+  shortId,
+  sideOf,
+  waitingForInfo,
+  type Agent,
+  type ChatMessage,
+  type SupportTicket,
+} from "../components/Support/supportUtils";
 
-const { Content, Sider } = Layout;
-const { Title, Text } = Typography;
+type SideFilter = "all" | "drivers" | "customers";
+type View = "needs_reply" | "mine" | "unassigned" | "waiting" | "open" | "done";
 
-const DRIVER_QUICK_REPLIES = [
-  { label: "Greeting", text: "Hello! I am Karthikeyan from Support. How can I help you today?" },
-  {
-    label: "Subscription",
-    text: 'For subscription details, you can view your current plan and renewal options in the "Subscription" section of your Driver App.',
-  },
-  {
-    label: "Documents",
-    text: "Your documents are currently under review. Verification typically takes 24-48 hours. We will notify you once it is complete.",
-  },
-  {
-    label: "Payment Issue",
-    text: "If you are facing wallet issues, please ensure your payment method is active. If the amount was deducted, it will be credited within 24 hours.",
-  },
-  {
-    label: "Technical Issue",
-    text: "Please try logging out and logging back in, or restarting your application. If the issue persists, let me know.",
-  },
-  { label: "Closing", text: "Is there anything else I can assist you with today?" },
-  {
-    label: "Farewell",
-    text: "Thank you for reaching out to Support. Have a great and safe drive!",
-  },
+const VIEWS: { key: View; label: string }[] = [
+  { key: "open", label: "All open" },
+  { key: "needs_reply", label: "Needs reply" },
+  { key: "mine", label: "Mine" },
+  { key: "unassigned", label: "Unassigned" },
+  { key: "waiting", label: "Waiting on them" },
+  { key: "done", label: "Finished" },
 ];
 
-const CUSTOMER_QUICK_REPLIES = [
-  { label: "Greeting", text: "Hello! I am Karthikeyan from Support. How can I help you today?" },
-  {
-    label: "Ride Issue",
-    text: "We apologize for the inconvenience during your ride. We are looking into this issue and will get back to you.",
-  },
-  {
-    label: "Payment Issue",
-    text: "If you were overcharged, we will verify the trip details and initiate a refund if applicable within 24-48 hours.",
-  },
-  {
-    label: "Lost Item",
-    text: "Please provide the details of the lost item. We will contact the driver and update you shortly.",
-  },
-  {
-    label: "Technical Issue",
-    text: "Please try restarting your app. If the issue persists, ensure you have the latest version installed.",
-  },
-  { label: "Closing", text: "Is there anything else I can assist you with today?" },
-  { label: "Farewell", text: "Thank you for reaching out to Support. Have a great day!" },
-];
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+const timeOf = (t: SupportTicket) => new Date(t.last_message_at || t.updated_at || t.created_at).getTime();
+/** Their turn: the latest message is theirs and we haven't asked them for anything. */
+const ourTurn = (t: SupportTicket) => needsReply(t) && !waitingForInfo(t);
 
-interface SupportTicket {
-  id: string;
-  driver_id?: string;
-  driver_name?: string;
-  user_id?: string;
-  user_name?: string;
-  subject: string;
-  category?: string;
-  status: "open" | "resolved" | "closed";
-  priority: "low" | "medium" | "high";
-  created_at: string;
-  updated_at: string;
-}
-
-const CATEGORY_META: Record<string, { label: string; color: string; icon: string; bg: string }> = {
-  payment: { label: "Payment", color: "text-amber-600 dark:text-amber-400", bg: "bg-amber-50 dark:bg-amber-500/10", icon: "💰" },
-  documents: { label: "Documents", color: "text-cyan-600 dark:text-cyan-400", bg: "bg-cyan-50 dark:bg-cyan-500/10", icon: "📄" },
-  app_crash: { label: "App Issue", color: "text-rose-600 dark:text-rose-450", bg: "bg-rose-50 dark:bg-rose-500/10", icon: "🐛" },
-  account: { label: "Account", color: "text-purple-600 dark:text-purple-400", bg: "bg-purple-50 dark:bg-purple-500/10", icon: "👤" },
-  subscription: { label: "Subscription", color: "text-blue-600 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10", icon: "📦" },
-  rides: { label: "Rides", color: "text-emerald-600 dark:text-emerald-450", bg: "bg-emerald-50 dark:bg-emerald-500/10", icon: "🚗" },
-  general: { label: "General", color: "text-slate-600 dark:text-slate-400", bg: "bg-slate-50 dark:bg-slate-500/10", icon: "❓" },
-};
-
-const PRIORITY_META: Record<string, { label: string; color: string; bg: string }> = {
-  high: { label: "High", color: "text-rose-700 dark:text-rose-450", bg: "bg-rose-50 dark:bg-rose-500/10" },
-  medium: { label: "Medium", color: "text-amber-700 dark:text-amber-450", bg: "bg-amber-50 dark:bg-amber-500/10" },
-  low: { label: "Low", color: "text-blue-700 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-500/10" },
-};
-
-interface ChatMessage {
-  id: string;
-  ticket_id: string;
-  sender_id: string;
-  sender_type: "driver" | "admin" | "bot" | "system";
-  message: string;
-  created_at: string;
-}
-
-const getInitials = (name?: string) => {
-  if (!name) return "?";
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
-  return (parts[0][0] + parts[1][0]).toUpperCase();
-};
-
-const getAvatarBg = (name?: string) => {
-  if (!name) return "bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700";
-  const colors = [
-    "bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-900/50",
-    "bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border-emerald-100 dark:border-emerald-900/50",
-    "bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 border-amber-100 dark:border-amber-900/50",
-    "bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 border-purple-100 dark:border-purple-900/50",
-    "bg-rose-50 dark:bg-rose-950 text-rose-600 dark:text-rose-400 border-rose-100 dark:border-rose-900/50",
-    "bg-cyan-50 dark:bg-cyan-950 text-cyan-600 dark:text-cyan-400 border-cyan-100 dark:border-cyan-900/50"
-  ];
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const index = Math.abs(hash) % colors.length;
-  return colors[index];
-};
+type RawMessage = Partial<ChatMessage> & { ticketId?: string; senderId?: string; senderType?: string };
+const normalise = (m: RawMessage, ticketId: string): ChatMessage => ({
+  id: String(m.id ?? `rx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`),
+  ticket_id: ticketId,
+  sender_id: m.sender_id ?? m.senderId ?? "",
+  sender_type: m.sender_type ?? m.senderType ?? "system",
+  message: m.message ?? "",
+  created_at: m.created_at || new Date().toISOString(),
+  is_read: m.is_read,
+});
 
 const SupportTickets: React.FC = () => {
-  const [driverTickets, setDriverTickets] = useState<SupportTicket[]>([]);
-  const [customerTickets, setCustomerTickets] = useState<SupportTicket[]>([]);
-  const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const navigate = useNavigate();
+  const { modal } = AntdApp.useApp();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { socket, isConnected } = useSocket();
+  const me = useAppSelector((s) => s.auth.currentUser);
+  const meId = me?.id;
+  const canManage = useHasPermission("support_tickets", "update");
+  const canReply = useHasPermission("support_tickets", "create");
+
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [side, setSide] = useState<SideFilter>("all");
+  const [view, setView] = useState<View>("open");
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileChat, setMobileChat] = useState(false);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const [replyText, setReplyText] = useState("");
-  const [searchText, setSearchText] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"active" | "resolved">("active");
-  const [userTypeFilter, setUserTypeFilter] = useState<"drivers" | "customers">("drivers");
-  const [searchParams] = useSearchParams();
-  const [viewedTickets, setViewedTickets] = useState<Set<string>>(new Set());
+  const [firstUnreadId, setFirstUnreadId] = useState<string | null>(null);
+  const [reply, setReply] = useState("");
+  const [askInfo, setAskInfo] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [showDetails, setShowDetails] = useState(() => window.innerWidth >= 1280);
 
-  const { socket } = useSocket();
-  const { currentUser } = useAppSelector((state) => state.auth);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const [resolveNote, setResolveNote] = useState("");
+  const [sendClosing, setSendClosing] = useState(true);
+  const [resolving, setResolving] = useState(false);
 
-  useEffect(() => {
-    fetchAllTickets().then((loadedData) => {
-      if (!loadedData) return;
-      const { drivers, customers } = loadedData;
-      const ticketId = searchParams.get("ticketId");
-      if (ticketId) {
-        const ticket = [...drivers, ...customers].find((t: SupportTicket) => t.id === ticketId);
-        if (ticket) {
-          setSelectedTicket(ticket);
-          setViewedTickets((prev) => new Set(prev).add(ticket.id));
-          setUserTypeFilter(ticket.user_id ? "customers" : "drivers");
-        }
-      }
-    });
-  }, [searchParams]);
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selectedId;
+  const ticketsRef = useRef<SupportTicket[]>([]);
+  ticketsRef.current = tickets;
 
-  useEffect(() => {
-    if (selectedTicket) {
-      fetchMessages(selectedTicket.id);
+  const selected = useMemo(() => tickets.find((t) => t.id === selectedId) ?? null, [tickets, selectedId]);
 
-      // Join socket room
-      if (socket) {
-        const joinRoom = () => {
-          socket.emit("joinSupportTicket", {
-            ticketId: selectedTicket.id,
-          });
-        };
+  const patchTicket = useCallback((id: string, patch: Partial<SupportTicket> | ((t: SupportTicket) => Partial<SupportTicket>)) => {
+    setTickets((list) => list.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)));
+  }, []);
 
-        if (socket.connected) {
-          joinRoom();
-        }
+  const upsert = useCallback((t: SupportTicket) => {
+    setTickets((list) => (list.some((x) => x.id === t.id) ? list.map((x) => (x.id === t.id ? { ...x, ...t } : x)) : [t, ...list]));
+  }, []);
 
-        socket.on("connect", joinRoom);
+  /* ───────── Loading ───────── */
 
-        const handleNewMessage = (msg: any) => {
-          if (msg.ticket_id === selectedTicket.id) {
-            setMessages((prev) => {
-              // Avoid duplicates
-              if (prev.find((m) => m.id === msg.id)) return prev;
-              return [
-                ...prev,
-                {
-                  id: msg.id,
-                  ticket_id: msg.ticket_id,
-                  sender_id: msg.sender_id,
-                  sender_type: msg.sender_type,
-                  message: msg.message,
-                  created_at: msg.created_at,
-                },
-              ];
-            });
-          }
-        };
-
-        const handleTicketStatusUpdate = (data: any) => {
-          if (data.ticketId === selectedTicket.id) {
-            setSelectedTicket((prev) => (prev ? { ...prev, status: data.status } : null));
-          }
-        };
-
-        socket.on("receiveSupportMessage", handleNewMessage);
-        socket.on("TICKET_STATUS_UPDATE", handleTicketStatusUpdate);
-
-        return () => {
-          socket.off("connect", joinRoom);
-          socket.off("receiveSupportMessage", handleNewMessage);
-          socket.off("TICKET_STATUS_UPDATE", handleTicketStatusUpdate);
-        };
-      }
-    }
-  }, [selectedTicket, socket]);
-
-  useEffect(() => {
-    if (socket) {
-      const handleNewTicket = (newTicket: any) => {
-        const isUserTicket = !!newTicket.user_id;
-        // Check if ticket belongs to the current tab before adding
-        if (isUserTicket) {
-          setCustomerTickets((prev) => {
-            if (prev.find((t) => t.id === newTicket.id)) return prev;
-            return [newTicket, ...prev];
-          });
-        } else {
-          setDriverTickets((prev) => {
-            if (prev.find((t) => t.id === newTicket.id)) return prev;
-            return [newTicket, ...prev];
-          });
-        }
-      };
-
-      const handleTicketClosed = (data: any) => {
-        setDriverTickets((prev) =>
-          prev.map((t) => (t.id === data.ticketId ? { ...t, status: "closed" } : t)),
-        );
-        setCustomerTickets((prev) =>
-          prev.map((t) => (t.id === data.ticketId ? { ...t, status: "closed" } : t)),
-        );
-      };
-
-      if (userTypeFilter === "drivers") {
-        socket.on("ADMIN_SUPPORT_TICKET_ALERT", handleNewTicket);
-        socket.on("ADMIN_SUPPORT_TICKET_CLOSED", handleTicketClosed);
-      } else {
-        console.log("inside user ticket");
-        socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", handleNewTicket);
-        socket.on("ADMIN_SUPPORT_USER_TICKET_CLOSED", handleTicketClosed);
-      }
-
-      return () => {
-        if (userTypeFilter === "drivers") {
-          socket.off("ADMIN_SUPPORT_TICKET_ALERT", handleNewTicket);
-          socket.off("ADMIN_SUPPORT_TICKET_CLOSED", handleTicketClosed);
-        } else {
-          socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT", handleNewTicket);
-          socket.off("ADMIN_SUPPORT_USER_TICKET_CLOSED", handleTicketClosed);
-        }
-      };
-    }
-  }, [socket, userTypeFilter]);
-
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  const fetchAllTickets = async () => {
+  const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [driversRes, customersRes] = await Promise.all([
-        axiosIns.get("/api/support-management/tickets"),
-        axiosIns.get("/api/support-management/tickets/user/all"),
-      ]);
-      const drivers = driversRes.data.data.tickets || [];
-      const customers = customersRes.data.data || [];
-      setDriverTickets(drivers);
-      setCustomerTickets(customers);
-      return { drivers, customers };
-    } catch (error) {
-      console.error("Failed to fetch tickets", error);
+      const [drivers, riders, team] = await Promise.all([supportApi.list("driver"), supportApi.list("user"), supportApi.agents().catch(() => [] as Agent[])]);
+      const all = [...drivers, ...riders];
+      setTickets(all);
+      setAgents(team);
+      setFailed(false);
+      return all;
+    } catch {
+      setFailed(true); // the global API error toast explains why
       return null;
     } finally {
       setLoading(false);
+      setLoaded(true);
     }
-  };
+  }, []);
 
-  const fetchMessages = async (ticketId: string) => {
-    setMessagesLoading(true);
-    try {
-      const endpoint =
-        userTypeFilter === "drivers"
-          ? `/api/support-management/tickets/${ticketId}/messages`
-          : `/api/support-management/tickets/user/${ticketId}/messages`;
-      const { data } = await axiosIns.get(endpoint);
-      setMessages(data.data);
-
-      // Auto-greeting logic
-      const hasAdminMessage = data.data.some((m: any) => m.sender_type === "admin");
-      if (!hasAdminMessage && socket && currentUser) {
-        const greetingMsg = `Hello! I am ${currentUser.name} from Support. How can I help you today?`;
-        const messageData = {
-          ticketId,
-          senderId: currentUser.id,
-          senderType: "admin",
-          message: greetingMsg,
-        };
-        socket.emit("sendSupportMessage", messageData);
+  // First load + deep link (?ticketId=…) from the "new support message" toasts.
+  useEffect(() => {
+    const deepId = searchParams.get("ticketId");
+    (async () => {
+      const list = loaded ? ticketsRef.current : await fetchAll();
+      if (!deepId || !list) return;
+      const t = list.find((x) => x.id === deepId);
+      if (t) {
+        setSide("all");
+        setView(isOpen(t) ? "open" : "done");
+        setSelectedId(t.id);
+        setMobileChat(true);
       }
-    } catch (error) {
-      console.error("Failed to fetch messages", error);
-    } finally {
-      setMessagesLoading(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
+  const markRead = useCallback(
+    (t: SupportTicket) => {
+      patchTicket(t.id, { unread_count: 0 });
+      supportApi.markRead(apiSide(t), t.id).catch(() => undefined);
+    },
+    [patchTicket],
+  );
+
+  const loadMessages = useCallback(
+    async (t: SupportTicket, opts: { jumpToUnread?: boolean } = {}) => {
+      setMessagesLoading(true);
+      try {
+        const list = await supportApi.messages(apiSide(t), t.id);
+        if (selectedRef.current !== t.id) return;
+        setMessages(list);
+        if (opts.jumpToUnread) {
+          const first = isOpen(t) && (t.unread_count || 0) > 0 ? list.find((m) => isPersonSender(m.sender_type) && m.is_read === false) : null;
+          setFirstUnreadId(first?.id ?? null);
+        }
+        if ((t.unread_count || 0) > 0) markRead(t);
+      } catch {
+        // the global API error toast explains why
+      } finally {
+        setMessagesLoading(false);
+      }
+    },
+    [markRead],
+  );
+
+  /* ───────── Selected ticket: messages + live room ───────── */
+
+  useEffect(() => {
+    setReply("");
+    setAskInfo(false);
+    setFirstUnreadId(null);
+    setMessages([]);
+    if (!selected) return;
+    loadMessages(selected, { jumpToUnread: true });
+    if (!socket) return;
+
+    const id = selected.id;
+    const join = () => socket.emit("joinSupportTicket", { ticketId: id });
+    if (socket.connected) join();
+    socket.on("connect", join);
+
+    const onMessage = (raw: RawMessage) => {
+      if ((raw.ticket_id ?? raw.ticketId) !== id) return;
+      const m = normalise(raw, id);
+      if (m.sender_type === "admin" && m.sender_id === meId) return; // already on screen
+      setMessages((prev) => (prev.some((p) => p.id === m.id) ? prev : [...prev, m]));
+      if (m.sender_type === "system" || m.sender_type === "bot") return;
+      patchTicket(id, (t) => ({
+        last_message: m.message,
+        last_sender_type: m.sender_type,
+        last_message_at: m.created_at,
+        ...(isPersonSender(m.sender_type) ? { last_person_message_at: m.created_at } : {}),
+        ...(m.sender_type === "admin" && !t.first_response_at ? { first_response_at: m.created_at } : {}),
+      }));
+      if (isPersonSender(m.sender_type)) {
+        const t = ticketsRef.current.find((x) => x.id === id);
+        if (t && document.visibilityState === "visible") markRead(t);
+        else patchTicket(id, (x) => ({ unread_count: (x.unread_count || 0) + 1 }));
+      }
+    };
+    const onStatus = (d: { ticketId: string; status: SupportTicket["status"] }) => d?.ticketId && patchTicket(d.ticketId, { status: d.status });
+
+    socket.on("receiveSupportMessage", onMessage);
+    socket.on("TICKET_STATUS_UPDATE", onStatus);
+    return () => {
+      socket.off("connect", join);
+      socket.off("receiveSupportMessage", onMessage);
+      socket.off("TICKET_STATUS_UPDATE", onStatus);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, socket]);
+
+  /* ───────── Live inbox (every ticket, both sides) ───────── */
+
+  useEffect(() => {
+    if (!socket) return;
+
+    const onNewTicket = (s: InboxSide) => async (payload: SupportTicket) => {
+      if (!payload?.id) return;
+      const full = await supportApi.get(s, payload.id).catch(() => null);
+      upsert(full || { ...payload, status: payload.status || "open", unread_count: payload.unread_count ?? 0 });
+    };
+    const onDriverTicket = onNewTicket("driver");
+    const onUserTicket = onNewTicket("user");
+
+    const onClosed = (d: { ticketId?: string }) => d?.ticketId && patchTicket(d.ticketId, { status: "closed" });
+
+    const onPersonMessage = (s: InboxSide) => async (raw: RawMessage) => {
+      const tid = raw.ticket_id ?? raw.ticketId;
+      if (!tid || tid === selectedRef.current) return; // the open chat handles its own room
+      const m = normalise(raw, tid);
+      if (!ticketsRef.current.some((t) => t.id === tid)) {
+        const full = await supportApi.get(s, tid).catch(() => null);
+        if (full) upsert(full);
+        return;
+      }
+      patchTicket(tid, (t) => ({
+        last_message: m.message,
+        last_sender_type: m.sender_type,
+        last_message_at: m.created_at,
+        last_person_message_at: m.created_at,
+        unread_count: (t.unread_count || 0) + 1,
+      }));
+    };
+    const onDriverMessage = onPersonMessage("driver");
+    const onUserMessage = onPersonMessage("user");
+
+    const onUpdated = (d: { ticket?: SupportTicket }) => d?.ticket?.id && upsert(d.ticket);
+    const onRead = (d: { ticketId?: string }) => d?.ticketId && patchTicket(d.ticketId, { unread_count: 0 });
+
+    socket.on("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+    socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", onUserTicket);
+    socket.on("ADMIN_SUPPORT_TICKET_CLOSED", onClosed);
+    socket.on("ADMIN_USER_SUPPORT_TICKET_CLOSED", onClosed);
+    socket.on("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onDriverMessage);
+    socket.on("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onUserMessage);
+    socket.on("ADMIN_SUPPORT_TICKET_UPDATED", onUpdated);
+    socket.on("ADMIN_SUPPORT_TICKET_READ", onRead);
+    return () => {
+      socket.off("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+      socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT", onUserTicket);
+      socket.off("ADMIN_SUPPORT_TICKET_CLOSED", onClosed);
+      socket.off("ADMIN_USER_SUPPORT_TICKET_CLOSED", onClosed);
+      socket.off("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onDriverMessage);
+      socket.off("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onUserMessage);
+      socket.off("ADMIN_SUPPORT_TICKET_UPDATED", onUpdated);
+      socket.off("ADMIN_SUPPORT_TICKET_READ", onRead);
+    };
+  }, [socket, patchTicket, upsert]);
+
+  /* ───────── Actions ───────── */
+
+  const manage = useCallback(
+    async (t: SupportTicket, patch: ManagePatch, key: string): Promise<boolean> => {
+      setBusy(key);
+      try {
+        const updated = await supportApi.manage(apiSide(t), t.id, patch);
+        if (updated) upsert(updated);
+        return true;
+      } catch {
+        return false; // the global API error toast explains why
+      } finally {
+        setBusy(null);
+      }
+    },
+    [upsert],
+  );
+
+  const assign = (t: SupportTicket, adminId: string | null) => {
+    const label = adminId === meId ? "you" : adminId ? agents.find((a) => a.id === adminId)?.name || "them" : null;
+    const run = () => manage(t, { assigned_to: adminId }, "assign").then((ok) => ok && messageApi?.success(label ? `Assigned to ${label}` : "Ticket unassigned"));
+    if (t.assigned_to && adminId && t.assigned_to !== adminId) {
+      modal.confirm({
+        title: `Take this ticket from ${t.assigned_to === meId ? "yourself" : t.assigned_name || "a teammate"}?`,
+        content: `It moves to ${label === "you" ? "your" : `${label}'s`} queue.`,
+        okText: "Reassign",
+        onOk: run,
+      });
+      return;
     }
+    run();
   };
 
-  const handleSendMessage = async () => {
-    if (!replyText.trim() || !selectedTicket) return;
-
-    if (socket) {
-      const messageData = {
-        ticketId: selectedTicket.id,
-        senderId: currentUser?.id,
-        senderType: "admin",
-        message: replyText.trim(),
-      };
-
-      socket.emit("sendSupportMessage", messageData);
-
-      // Optimistic UI update
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now().toString(),
-          ticket_id: selectedTicket.id,
-          sender_id: currentUser?.id || "",
-          sender_type: "admin",
-          message: replyText.trim(),
-          created_at: new Date().toISOString(),
-        },
-      ]);
-
-      setReplyText("");
-    } else {
-      console.error("Socket not connected");
-    }
-  };
-
-  const updateTicketStatus = async (id: string, status: string) => {
-    try {
-      if (userTypeFilter === "drivers") {
-        await axiosIns.put(`/api/support-management/tickets/${id}/status`, { status });
+  /** Sends over the live socket and waits for the admin backend to take it. */
+  const emitMessage = useCallback(
+    (t: SupportTicket, text: string, existingId?: string) => {
+      if (!socket?.connected) {
+        messageApi?.error("You're offline — message not sent. Check your connection and try again.");
+        return false;
+      }
+      const localId = existingId || `local-${Date.now()}`;
+      const now = new Date().toISOString();
+      if (existingId) {
+        setMessages((prev) => prev.map((m) => (m.id === localId ? { ...m, pending: true, failed: false } : m)));
       } else {
-        await axiosIns.patch(`/api/support-management/tickets/user/${id}/status`, { status });
+        setMessages((prev) => [...prev, { id: localId, ticket_id: t.id, sender_id: meId || "", sender_type: "admin", message: text, created_at: now, pending: true }]);
       }
+      socket.timeout(10000).emit("sendSupportMessage", { ticketId: t.id, senderId: meId, senderType: "admin", message: text }, (err: Error | null, res?: { ok?: boolean }) => {
+        const ok = !err && res?.ok !== false;
+        setMessages((prev) => prev.map((m) => (m.id === localId ? { ...m, pending: false, failed: !ok } : m)));
+      });
+      patchTicket(t.id, (x) => ({ last_message: text, last_sender_type: "admin", last_message_at: now, first_response_at: x.first_response_at || now }));
+      return true;
+    },
+    [socket, meId, patchTicket],
+  );
 
-      setDriverTickets((prev) =>
-        prev.map((t) => (t.id === id ? { ...t, status: status as any } : t)),
-      );
-      setCustomerTickets((prev) =>
-        prev.map((t) => (t.id === id ? { ...t, status: status as any } : t)),
-      );
+  const send = () => {
+    const text = reply.trim();
+    if (!text || !selected) return;
+    if (!emitMessage(selected, text)) return;
+    setReply("");
+    const patch: ManagePatch = {};
+    // Replying to an unowned ticket makes it yours, so nobody else picks it up.
+    if (canManage && !selected.assigned_to) patch.assigned_to = "me";
+    if (canManage && askInfo) patch.needs_info = true;
+    if (Object.keys(patch).length) manage(selected, patch, "auto");
+    setAskInfo(false);
+  };
 
-      if (selectedTicket?.id === id) {
-        setSelectedTicket((prev) => (prev ? { ...prev, status: status as any } : null));
-      }
-    } catch (error) {
-      console.error("Failed to update status", error);
+  const resolve = async () => {
+    if (!selected) return;
+    setResolving(true);
+    try {
+      if (sendClosing) emitMessage(selected, CLOSING_MESSAGE);
+      const updated = await supportApi.resolve(apiSide(selected), selected.id, resolveNote.trim());
+      if (updated) upsert(updated);
+      messageApi?.success("Ticket resolved — the chat in the app is closed");
+      setResolveOpen(false);
+      setResolveNote("");
+    } catch {
+      // the global API error toast explains why
+    } finally {
+      setResolving(false);
     }
   };
 
-  const currentTickets = userTypeFilter === "drivers" ? driverTickets : customerTickets;
-  const filteredTickets = currentTickets.filter((t) => {
-    const matchesSearch =
-      t.subject.toLowerCase().includes(searchText.toLowerCase()) ||
-      t.id.toLowerCase().includes(searchText.toLowerCase());
-    const matchesStatus =
-      statusFilter === "active"
-        ? t.status === "open"
-        : t.status === "resolved" || t.status === "closed";
-    return matchesSearch && matchesStatus;
-  });
+  /* ───────── Derived ───────── */
 
-  const driverActiveCount = driverTickets.filter((t) => t.status === "open").length;
-  const customerActiveCount = customerTickets.filter((t) => t.status === "open").length;
-  const currentActiveCount = currentTickets.filter((t) => t.status === "open").length;
-  const currentHistoryCount = currentTickets.filter(
-    (t) => t.status === "resolved" || t.status === "closed",
-  ).length;
+  const sideTickets = useMemo(() => (side === "all" ? tickets : tickets.filter((t) => sideOf(t) === side)), [tickets, side]);
+
+  const inView = useCallback(
+    (t: SupportTicket, v: View) => {
+      switch (v) {
+        case "open":
+          return isOpen(t);
+        case "needs_reply":
+          return ourTurn(t);
+        case "mine":
+          return isOpen(t) && !!meId && t.assigned_to === meId;
+        case "unassigned":
+          return isOpen(t) && !t.assigned_to;
+        case "waiting":
+          return isOpen(t) && !ourTurn(t);
+        case "done":
+          return !isOpen(t);
+      }
+    },
+    [meId],
+  );
+
+  const counts = useMemo(() => {
+    const c = {} as Record<View, number>;
+    VIEWS.forEach((v) => (c[v.key] = sideTickets.filter((t) => inView(t, v.key)).length));
+    return c;
+  }, [sideTickets, inView]);
+
+  const sideCounts = useMemo(
+    () => ({
+      all: tickets.filter(isOpen).length,
+      drivers: tickets.filter((t) => isOpen(t) && sideOf(t) === "drivers").length,
+      customers: tickets.filter((t) => isOpen(t) && sideOf(t) === "customers").length,
+    }),
+    [tickets],
+  );
+
+  const list = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sideTickets
+      .filter((t) => inView(t, view))
+      .filter((t) => {
+        if (!q) return true;
+        const p = personOf(t);
+        return [t.subject, t.id, p.name, p.phone, p.code, t.category, t.assigned_name].some((v) => String(v || "").toLowerCase().includes(q));
+      })
+      .sort((a, b) => {
+        if (view === "done") return new Date(b.resolved_at || b.updated_at).getTime() - new Date(a.resolved_at || a.updated_at).getTime();
+        const ra = ourTurn(a) ? 0 : 1;
+        const rb = ourTurn(b) ? 0 : 1;
+        if (ra !== rb) return ra - rb;
+        const pa = PRIORITY_RANK[a.priority] ?? 4;
+        const pb = PRIORITY_RANK[b.priority] ?? 4;
+        if (pa !== pb) return pa - pb;
+        // Waiting on us: longest wait first. Waiting on them: most recent first.
+        return ra === 0 ? timeOf(a) - timeOf(b) : timeOf(b) - timeOf(a);
+      });
+  }, [sideTickets, view, search, inView]);
+
+  const selectTicket = (t: SupportTicket) => {
+    setSelectedId(t.id);
+    setMobileChat(true);
+    if (searchParams.get("ticketId")) setSearchParams({}, { replace: true });
+  };
+
+  const agentNames = useMemo(() => Object.fromEntries(agents.map((a) => [a.id, a.name])), [agents]);
+  const person = selected ? personOf(selected) : null;
+  const replies = selected ? quickReplies(sideOf(selected), me?.name || "") : [];
+  const otherOwner = selected && selected.assigned_to && selected.assigned_to !== meId ? selected.assigned_name || "A teammate" : null;
+
+  const emptyTitle = search
+    ? "No tickets match"
+    : ({ done: "Nothing finished yet", needs_reply: "All caught up", mine: "Nothing assigned to you", unassigned: "Every open ticket has an owner", waiting: "Not waiting on anyone", open: "No open tickets" } as Record<View, string>)[view];
+
+  const stats = useMemo(() => {
+    const waitingOnUs = sideTickets.filter(ourTurn);
+    const oldest = waitingOnUs.reduce<number | null>((min, t) => {
+      const ts = timeOf(t);
+      return min == null || ts < min ? ts : min;
+    }, null);
+    return {
+      oldestMins: oldest == null ? null : (Date.now() - oldest) / 60000,
+      askedInfo: sideTickets.filter(waitingForInfo).length,
+      finishedToday: sideTickets.filter((t) => !isOpen(t) && dayjs(t.resolved_at || t.updated_at).isSame(dayjs(), "day")).length,
+    };
+  }, [sideTickets]);
+
+  const tiles: { key: View; label: string; hint: string; icon: React.ReactNode; tone: Tone }[] = [
+    {
+      key: "needs_reply",
+      label: "Needs your reply",
+      hint: stats.oldestMins != null ? `Oldest waiting ${minutesLabel(stats.oldestMins)}` : "Nobody is waiting",
+      icon: <MessageSquareReply size={18} />,
+      tone: counts.needs_reply ? "amber" : "gray",
+    },
+    { key: "unassigned", label: "Unassigned", hint: counts.unassigned ? "Take one to start" : "Every ticket has an owner", icon: <UserX size={18} />, tone: counts.unassigned ? "red" : "gray" },
+    { key: "mine", label: "Assigned to me", hint: "Your open tickets", icon: <UserCheck size={18} />, tone: "brand" },
+    { key: "waiting", label: "Waiting on them", hint: stats.askedInfo ? `${stats.askedInfo} asked for more info` : "Ball is in their court", icon: <Clock size={18} />, tone: "sky" },
+    { key: "done", label: "Finished", hint: `${stats.finishedToday} today`, icon: <CheckCheck size={18} />, tone: "green" },
+  ];
+  const viewLabel = view === "open" ? "All open tickets" : tiles.find((t) => t.key === view)?.label ?? "";
+
+  const templateItems: MenuProps["items"] = [
+    ...(canManage ? [{ key: "__info", icon: <HelpCircle size={14} />, label: "Not clear? Ask for more details" }, { type: "divider" as const }] : []),
+    ...replies.map((r) => ({ key: r.label, label: <span title={r.text}>{r.label}</span> })),
+  ];
+  const applyTemplate = (key: string) => {
+    if (key === "__info") {
+      setReply(MORE_INFO_MESSAGE);
+      setAskInfo(true);
+      return;
+    }
+    const r = replies.find((x) => x.label === key);
+    if (r) setReply(r.text);
+  };
+
+  // New → In progress → Resolved, as one line the team can read at a glance.
+  const step = !selected ? 0 : !isOpen(selected) ? 3 : selected.assigned_to ? 2 : 1;
+  const steps = [
+    { n: 1, label: "New", sub: selected?.first_response_at ? "Answered" : "Not answered yet" },
+    { n: 2, label: "In progress", sub: selected?.assigned_to ? (selected.assigned_to === meId ? "You" : selected.assigned_name || "Teammate") : "No owner" },
+    { n: 3, label: selected?.status === "closed" ? "Ended by them" : "Resolved", sub: selected && !isOpen(selected) ? dayjs(selected.resolved_at || selected.updated_at).format("D MMM, h:mm A") : "" },
+  ];
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-      {/* Top Navbar */}
-      <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0 w-full">
-        {/* Title & Description */}
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-            <Headset size={16} strokeWidth={2.5} />
-          </div>
-          <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Support Center</h1>
-          <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">Live Chat Queue</p>
+    <div className="vd-page">
+      <PageHeader
+        title="Support"
+        description="Answer drivers and riders who asked to talk to a person"
+        icon={<Headset size={20} />}
+        actions={
+          <>
+            <SegmentedTabs<SideFilter>
+              items={[
+                { key: "all", label: "Everyone", count: sideCounts.all },
+                { key: "drivers", label: "Drivers", count: sideCounts.drivers },
+                { key: "customers", label: "Riders", count: sideCounts.customers },
+              ]}
+              value={side}
+              onChange={setSide}
+            />
+            <Tooltip title={isConnected ? "New messages arrive instantly" : "Not connected — new messages won't appear until you refresh"}>
+              <span className="hidden items-center gap-1.5 text-[12px] text-gray-500 dark:text-gray-400 lg:inline-flex">
+                <span className={`h-2 w-2 rounded-full ${isConnected ? "animate-pulse bg-emerald-500" : "bg-red-500"}`} />
+                {isConnected ? "Live" : "Offline"}
+              </span>
+            </Tooltip>
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={() => fetchAll()} />
+            </Tooltip>
+            <Tooltip title="Analytics">
+              <Button aria-label="Analytics" icon={<ChartColumn size={15} />} onClick={() => navigate("/support-analytics")} />
+            </Tooltip>
+          </>
+        }
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-5 md:px-6">
+        {/* ── Queues ── */}
+        <div className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-5" role="tablist" aria-label="Queues">
+          {tiles.map((t) => (
+            <StatTab
+              key={t.key}
+              label={t.label}
+              hint={t.hint}
+              value={counts[t.key]}
+              icon={t.icon}
+              tone={t.tone}
+              active={view === t.key}
+              loading={!loaded}
+              onClick={() => setView(view === t.key ? "open" : t.key)}
+            />
+          ))}
         </div>
 
-        <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-          <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-          <input
-            type="text"
-            placeholder="Search by ID or subject..."
-            className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-          />
-          <div className="absolute right-3">
-            <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-              ⌘K
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-4 flex-shrink-0">
-          <div className="flex items-center gap-2 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-100 dark:border-emerald-500/20">
-            <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-            <span className="text-[11px] font-black tracking-widest uppercase">
-              {filteredTickets.length} TICKETS
-            </span>
-          </div>
-
-          <button
-            onClick={() => fetchAllTickets()}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all shrink-0"
-          >
-            <ReloadOutlined className={`text-lg ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      <Layout className="flex-1 bg-slate-50 dark:bg-slate-950 flex flex-col md:flex-row overflow-hidden min-h-0">
-        {/* ─── Sidebar Panel ───────────────────────────────────────────── */}
-        <Sider
-          width={380}
-          theme="light"
-          className="border-r border-slate-200/80 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col bg-white dark:bg-slate-900 flex-shrink-0"
-        >
-          <div className="flex flex-col h-full bg-white dark:bg-slate-900">
-            {/* Header Context and Controls */}
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0 flex flex-col gap-4">
-              {/* Custom styled switchers */}
-              <div className="flex flex-col gap-2.5">
-                {/* Sidenav switcher: Drivers / Customers */}
-                <div className="flex bg-slate-100 dark:bg-slate-950 p-1 rounded-lg w-full">
-                  <button
-                    onClick={() => {
-                      setUserTypeFilter("drivers");
-                      setSelectedTicket(null);
-                      setSearchText("");
-                    }}
-                    className={`flex-1 flex items-center justify-center gap-2 py-1.5 px-3 rounded-md text-xs font-extrabold transition-all duration-200 ${userTypeFilter === "drivers"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm"
-                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                  >
-                    <UserOutlined />
-                    <span>Drivers</span>
-                    {driverActiveCount > 0 && (
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${userTypeFilter === "drivers"
-                        ? "bg-blue-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                        }`}>
-                        {driverActiveCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    onClick={() => {
-                      setUserTypeFilter("customers");
-                      setSelectedTicket(null);
-                      setSearchText("");
-                    }}
-                    className={`flex-1 flex items-center justify-center gap-2 py-1.5 px-3 rounded-md text-xs font-extrabold transition-all duration-200 ${userTypeFilter === "customers"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm"
-                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                  >
-                    <UserOutlined />
-                    <span>Customers</span>
-                    {customerActiveCount > 0 && (
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${userTypeFilter === "customers"
-                        ? "bg-blue-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                        }`}>
-                        {customerActiveCount}
-                      </span>
-                    )}
-                  </button>
-                </div>
-
-                {/* Sidenav switcher: Active / History */}
-                <div className="flex bg-slate-100 dark:bg-slate-950 p-1 rounded-lg w-full">
-                  <button
-                    onClick={() => setStatusFilter("active")}
-                    className={`flex-1 flex items-center justify-center gap-2 py-1.5 px-3 rounded-md text-xs font-extrabold transition-all duration-200 ${statusFilter === "active"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm"
-                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                  >
-                    <ClockCircleOutlined />
-                    <span>Active</span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${statusFilter === "active"
-                      ? "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
-                      : "bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                      }`}>
-                      {currentActiveCount}
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => setStatusFilter("resolved")}
-                    className={`flex-1 flex items-center justify-center gap-2 py-1.5 px-3 rounded-md text-xs font-extrabold transition-all duration-200 ${statusFilter === "resolved"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm"
-                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                  >
-                    <HistoryOutlined />
-                    <span>History</span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${statusFilter === "resolved"
-                      ? "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300"
-                      : "bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400"
-                      }`}>
-                      {currentHistoryCount}
-                    </span>
-                  </button>
-                </div>
-
-              </div>
-            </div>
-
-            {/* Cards Queue List */}
-            <div className="flex-1 overflow-y-auto bg-slate-50/50 dark:bg-slate-950/10 p-3 min-h-0 custom-scrollbar flex flex-col gap-2.5">
-              {loading ? (
-                <div className="flex h-full items-center justify-center p-8">
-                  <Spin size="large" />
-                </div>
-              ) : filteredTickets.length > 0 ? (
-                filteredTickets.map((item) => {
-                  const isUnread = item.status === "open" && !viewedTickets.has(item.id);
-                  const isSelected = selectedTicket?.id === item.id;
-                  const meta = CATEGORY_META[item.category || "general"] || CATEGORY_META.general;
-                  const priorityMeta = PRIORITY_META[item.priority] || PRIORITY_META.low;
-                  const name = userTypeFilter === "customers" ? item.user_name : item.driver_name;
-                  const initials = getInitials(name || "Anonymous");
-                  const avatarBg = getAvatarBg(name || "Anonymous");
-
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => {
-                        setSelectedTicket(item);
-                        setViewedTickets((prev) => new Set(prev).add(item.id));
-                      }}
-                      className={`p-4 rounded-xl border cursor-pointer transition-all duration-200 relative flex flex-col gap-2 ${isSelected
-                        ? "bg-white dark:bg-slate-900 border-blue-500 shadow-md shadow-blue-500/5 ring-1 ring-blue-500/10"
-                        : isUnread
-                          ? "bg-white dark:bg-slate-900 border-blue-200 dark:border-blue-900/40 shadow-sm hover:border-blue-400"
-                          : "bg-white/80 dark:bg-slate-900/80 border-slate-100 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-900 hover:shadow-sm"
-                        }`}
-                    >
-                      {/* Unread indicator dot */}
-                      {isUnread && (
-                        <div className="absolute top-4.5 right-4 w-1.5 h-1.5 bg-blue-500 rounded-full" />
-                      )}
-
-                      {/* Top row: Initials Avatar + Title + Date */}
-                      <div className="flex justify-between items-start gap-2">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className={`w-8 h-8 flex-shrink-0 rounded-full border flex items-center justify-center font-extrabold text-[10px] uppercase shadow-sm ${avatarBg}`}>
-                            {initials}
-                          </div>
-                          <div className="flex flex-col min-w-0">
-                            <span className={`text-xs truncate block leading-tight ${isUnread ? "text-slate-900 dark:text-white font-black" : "text-slate-700 dark:text-slate-300 font-bold"}`}>
-                              {item.subject}
-                            </span>
-                            <span className="text-[10px] text-slate-400 dark:text-slate-400 mt-1 font-semibold">
-                              {name || "Anonymous"}
-                            </span>
-                          </div>
-                        </div>
-                        {!isUnread && (
-                          <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold whitespace-nowrap mt-1">
-                            {dayjs(item.created_at).format("MMM DD")}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Bottom row: Meta Tags */}
-                      <div className="flex flex-wrap items-center gap-1.5 pl-0.5">
-                        <span className="text-[9px] font-mono font-bold text-slate-500 dark:text-slate-450 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 border border-slate-200/50 dark:border-slate-700/50 rounded uppercase">
-                          #{item.id.split("-")[0].toUpperCase()}
-                        </span>
-                        <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${priorityMeta.bg} ${priorityMeta.color} rounded`}>
-                          <span className={`w-1 h-1 rounded-full ${item.priority === "high" ? "bg-rose-500" : item.priority === "medium" ? "bg-amber-500" : "bg-blue-500"}`} />
-                          {priorityMeta.label}
-                        </span>
-                        {item.category && item.category !== "general" && (
-                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${meta.bg} ${meta.color} rounded`}>
-                            <span>{meta.icon}</span>
-                            <span>{meta.label}</span>
-                          </span>
-                        )}
-                        {item.status === "resolved" && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400 rounded">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            RESOLVED
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })
-              ) : (
-                <div className="p-8 text-center text-slate-400 dark:text-slate-500 font-medium">
-                  No {statusFilter} tickets found
-                </div>
-              )}
-            </div>
-          </div>
-        </Sider>
-
-        {/* ─── Chat Content Panel ──────────────────────────────────────── */}
-        <Content className="bg-white dark:bg-slate-900 flex flex-col flex-grow min-w-0">
-          {selectedTicket ? (
-            <>
-              {/* Chat header */}
-              <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-white dark:bg-slate-900 shadow-sm z-10">
-                <div className="flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-full border flex items-center justify-center font-extrabold text-xs uppercase shadow-sm ${getAvatarBg(userTypeFilter === "customers" ? selectedTicket.user_name : selectedTicket.driver_name)}`}>
-                    {getInitials(userTypeFilter === "customers" ? selectedTicket.user_name : selectedTicket.driver_name)}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <Title level={5} className="!mb-0 text-slate-800 dark:text-slate-200 font-extrabold text-sm tracking-tight leading-none">
-                        {selectedTicket.subject}
-                      </Title>
-                      <span className={`inline-flex px-2 py-0.5 text-[9px] font-black uppercase tracking-wider ${selectedTicket.status === "open"
-                        ? "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400"
-                        : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
-                        } rounded-none`}>
-                        {selectedTicket.status.toUpperCase()}
-                      </span>
-                    </div>
-                    <Text type="secondary" className="text-xs flex items-center gap-1.5 mt-1.5">
-                      <span className="text-[9px] font-mono font-bold text-slate-500 dark:text-slate-450 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 border border-slate-200/50 dark:border-slate-700/50 rounded-none">
-                        #{selectedTicket.id.toUpperCase()}
-                      </span>
-                      <span className="text-slate-300 dark:text-slate-700">•</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                        {userTypeFilter === "customers" ? "Customer" : "Driver partner"}:{" "}
-                        <strong className="text-slate-700 dark:text-slate-300">
-                          {userTypeFilter === "customers"
-                            ? selectedTicket.user_name || "Anonymous Customer"
-                            : selectedTicket.driver_name || "Anonymous Driver"}
-                        </strong>
-                      </span>
-                    </Text>
-                  </div>
-                </div>
-                <Space>
-                  {selectedTicket.status === "open" && (
-                    <Button
-                      type="primary"
-                      className="bg-emerald-600 hover:bg-emerald-700 border-none rounded-lg font-bold text-xs uppercase tracking-wider h-8 px-4 flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.99] transition-all"
-                      onClick={() => {
-                        if (socket && currentUser) {
-                          socket.emit("sendSupportMessage", {
-                            ticketId: selectedTicket.id,
-                            senderId: currentUser.id,
-                            senderType: "admin",
-                            message:
-                              "This support session has been closed by the agent. Thank you for contacting T2Drive Support! Have a great day.",
-                          });
-                        }
-                        updateTicketStatus(selectedTicket.id, "resolved");
-                      }}
-                    >
-                      Mark as Resolved
-                    </Button>
-                  )}
-                  <Tooltip title="Refresh Messages">
-                    <Button
-                      icon={<ReloadOutlined className={messagesLoading ? "animate-spin" : ""} />}
-                      onClick={() => fetchMessages(selectedTicket.id)}
-                      className="rounded-lg h-8 w-8 flex items-center justify-center border-slate-200 dark:border-slate-700 text-slate-450 dark:text-slate-400 bg-white dark:bg-slate-800"
-                    />
-                  </Tooltip>
-                </Space>
-              </div>
-
-              {/* Chat messages */}
-              <div className="flex-grow overflow-y-auto p-6 bg-slate-50/70 dark:bg-slate-950/40 custom-scrollbar">
-                {messagesLoading ? (
-                  <div className="flex h-full items-center justify-center">
-                    <Spin />
-                  </div>
+        <section className="vd-card flex min-h-[520px] flex-1 overflow-hidden">
+          {/* ── Ticket list ── */}
+          <aside className={`${mobileChat ? "hidden md:flex" : "flex"} min-h-0 w-full shrink-0 flex-col border-r border-gray-100 dark:border-gray-800 md:w-[340px]`} aria-label="Tickets">
+            <div className="space-y-2 border-b border-gray-100 p-3 dark:border-gray-800">
+              <div className="flex items-center justify-between gap-2">
+                <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-white">
+                  {viewLabel} <span className="font-normal tabular-nums text-gray-400">{list.length}</span>
+                </p>
+                {view !== "open" ? (
+                  <Button size="small" type="link" className="!px-0" onClick={() => setView("open")}>
+                    Show all open
+                  </Button>
                 ) : (
-                  <div className="flex flex-col gap-4">
-                    {messages.map((msg) => {
-                      const isMe = msg.sender_type === "admin";
-                      const isBot = msg.sender_type === "bot";
-                      const isSystem = msg.sender_type === "system";
-
-                      if (isSystem) {
-                        return (
-                          <div key={msg.id} className="flex items-center justify-center my-3 relative">
-                            <div className="absolute inset-0 flex items-center" aria-hidden="true">
-                              <div className="w-full border-t border-slate-200 dark:border-slate-800/80" />
-                            </div>
-                            <div className="relative z-10">
-                              <span className="px-3 py-0.5 text-[9px] font-black uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/50 dark:border-slate-700/50 rounded-none">
-                                {msg.message}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <div
-                          key={msg.id}
-                          className={`flex ${isMe ? "justify-end" : "justify-start"}`}
-                        >
-                          <div
-                            className={`flex flex-col max-w-[70%] ${isMe ? "items-end" : "items-start"}`}
-                          >
-                            <div className="flex items-center gap-2 mb-1">
-                              <span className="text-[9px] font-extrabold text-slate-450 dark:text-slate-500 uppercase tracking-wider">
-                                {isBot
-                                  ? "🤖 AI Assistant"
-                                  : isMe
-                                    ? "You"
-                                    : userTypeFilter === "customers"
-                                      ? "Customer"
-                                      : "Driver partner"}
-                              </span>
-                            </div>
-                            <div
-                              className={`
-                            px-4 py-2.5 rounded-2xl shadow-sm text-sm leading-relaxed
-                            ${isMe
-                                  ? "bg-gradient-to-br from-blue-600 to-blue-700 text-white rounded-tr-none shadow-blue-500/5"
-                                  : "bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/40 dark:border-slate-700/50 rounded-tl-none"
-                                }
-                            ${isBot
-                                  ? "bg-gradient-to-br from-indigo-50/30 to-violet-50/30 dark:from-indigo-950/10 dark:to-violet-950/10 border border-dashed border-indigo-200 dark:border-indigo-850/60"
-                                  : ""
-                                }
-                          `}
-                            >
-                              {msg.message}
-                            </div>
-                            <span className="text-[9px] font-bold text-slate-400 dark:text-slate-500 mt-1 pl-1 pr-1">
-                              {dayjs(msg.created_at).format("HH:mm")}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    <div ref={messagesEndRef} />
-                  </div>
+                  <span className="text-[11px] text-gray-400">Needs reply first</span>
                 )}
               </div>
+              <SearchInput value={search} onChange={setSearch} placeholder="Search name, phone, subject or ID" className="w-full" />
+            </div>
 
-              {/* Chat footer quick replies & input */}
-              <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-3">
-                <div
-                  className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide"
-                  style={{ scrollbarWidth: "none" }}
-                >
-                  {(userTypeFilter === "drivers" ? DRIVER_QUICK_REPLIES : CUSTOMER_QUICK_REPLIES).map(
-                    (reply, idx) => (
-                      <Tag
-                        key={idx}
-                        className="cursor-pointer px-3 py-1.5 rounded-full border border-blue-100 bg-blue-50/70 text-blue-600 dark:border-blue-900/30 dark:bg-blue-950/20 dark:text-blue-400 hover:bg-blue-600 dark:hover:bg-blue-600 hover:text-white dark:hover:text-white transition-all hover:scale-[1.03] active:scale-[0.98] whitespace-nowrap text-xs font-semibold m-0"
-                        onClick={() => setReplyText(reply.text)}
-                      >
-                        {reply.label}
-                      </Tag>
-                    ),
+            <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">
+              {failed && !tickets.length ? (
+                <div className="py-10">
+                  <EmptyState icon={<AlertTriangle size={20} />} title="Couldn't load tickets" description="The support service didn't respond." action={<Button onClick={() => fetchAll()}>Try again</Button>} />
+                </div>
+              ) : (
+                <TicketList
+                  tickets={list}
+                  selectedId={selectedId}
+                  meId={meId}
+                  loaded={loaded}
+                  emptyTitle={emptyTitle}
+                  emptyText={view === "open" && !search ? "New chats appear here the moment someone asks for an agent." : undefined}
+                  onSelect={selectTicket}
+                />
+              )}
+            </div>
+          </aside>
+
+          {/* ── Conversation ── */}
+          <div className={`${mobileChat ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col`}>
+            {!selected || !person ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
+                <EmptyState icon={<MessageSquare size={20} />} title="Pick a ticket to start" description="Choose a conversation on the left. Tickets waiting for your reply are at the top." />
+                {counts.needs_reply > 0 && list[0] && (
+                  <Button type="primary" icon={<MessageSquareReply size={15} />} onClick={() => selectTicket(list[0])}>
+                    Open the oldest waiting ticket
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Who and what */}
+                <header className="flex shrink-0 items-center gap-3 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                  <Button type="text" className="md:!hidden" aria-label="Back to tickets" icon={<ArrowLeft size={16} />} onClick={() => setMobileChat(false)} />
+                  <Avatar size={40} className="shrink-0 !bg-brand-50 !font-semibold !text-brand-700 dark:!bg-brand-400/15 dark:!text-brand-300">
+                    {initialsOf(person.name)}
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-[15px] font-semibold text-gray-900 dark:text-gray-50">{person.name}</span>
+                      <span className="inline-flex h-5 items-center rounded-full bg-gray-100 px-1.5 text-[11px] text-gray-600 dark:bg-white/5 dark:text-gray-300">{person.role}</span>
+                      {person.phone && (
+                        <a href={`tel:${person.phone}`} className="inline-flex items-center gap-1 text-[12.5px] tabular-nums text-gray-500 hover:text-brand-700 dark:text-gray-400 dark:hover:text-brand-300">
+                          <Phone size={12} /> {person.phone}
+                        </a>
+                      )}
+                    </div>
+                    <p className="m-0 truncate text-[13px] text-gray-600 dark:text-gray-300">
+                      {selected.subject} <span className="text-gray-400">· {shortId(selected.id)}</span>
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Tooltip title="Reload messages">
+                      <Button type="text" aria-label="Reload messages" icon={<RefreshCw size={15} className={messagesLoading ? "animate-spin" : ""} />} onClick={() => loadMessages(selected)} />
+                    </Tooltip>
+                    <Tooltip title={showDetails ? "Hide details" : "Show details"}>
+                      <Button type="text" aria-label="Toggle details" aria-pressed={showDetails} icon={showDetails ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />} onClick={() => setShowDetails((v) => !v)} />
+                    </Tooltip>
+                  </div>
+                </header>
+
+                {/* Where it stands + the next action */}
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-gray-100 bg-gray-50/60 px-4 py-2.5 dark:border-gray-800 dark:bg-white/[0.02]">
+                  <ol className="m-0 flex list-none items-center gap-1 p-0" aria-label="Ticket progress">
+                    {steps.map((s, i) => {
+                      const done = step > s.n || (step === 3 && s.n === 3);
+                      const current = step === s.n && step !== 3;
+                      return (
+                        <li key={s.n} className="flex items-center gap-1">
+                          {i > 0 && <span className={`mx-1 h-px w-6 ${step >= s.n ? "bg-brand-400" : "bg-gray-200 dark:bg-gray-700"}`} />}
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                              done ? "bg-brand-600 text-white dark:bg-brand-500" : current ? "bg-white text-brand-700 ring-2 ring-brand-500 dark:bg-gray-900 dark:text-brand-300" : "bg-gray-200 text-gray-500 dark:bg-gray-700 dark:text-gray-400"
+                            }`}
+                          >
+                            {done ? <Check size={12} strokeWidth={3} /> : s.n}
+                          </span>
+                          <span className="hidden flex-col leading-tight sm:flex">
+                            <span className={`text-[12px] font-medium ${done || current ? "text-gray-900 dark:text-white" : "text-gray-400"}`}>{s.label}</span>
+                            {s.sub && <span className="text-[11px] text-gray-400">{s.sub}</span>}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+
+                  {canManage && isOpen(selected) && (
+                    <div className="flex items-center gap-2">
+                      {!selected.assigned_to ? (
+                        <Button icon={<UserCheck size={14} />} loading={busy === "assign"} onClick={() => assign(selected, meId as string)}>
+                          Take it
+                        </Button>
+                      ) : (
+                        <AssignMenu ticket={selected} agents={agents} meId={meId} loading={busy === "assign"} onAssign={(id) => assign(selected, id)} />
+                      )}
+                      <Button type="primary" icon={<CheckCircle2 size={14} />} onClick={() => setResolveOpen(true)}>
+                        Resolve
+                      </Button>
+                    </div>
                   )}
                 </div>
-                <Space.Compact className="w-full premium-chat-input-wrapper">
-                  <Input
-                    placeholder={`Type your response to the ${userTypeFilter === "customers" ? "customer" : "driver"}...`}
-                    size="large"
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    onPressEnter={handleSendMessage}
-                    className="premium-chat-input"
-                    prefix={<MessageOutlined className="text-slate-400 dark:text-slate-500" />}
-                  />
-                  <Button
-                    type="primary"
-                    size="large"
-                    icon={<SendOutlined />}
-                    onClick={handleSendMessage}
-                    className="premium-chat-send-btn"
-                  >
-                    Reply
-                  </Button>
-                </Space.Compact>
-              </div>
-            </>
-          ) : (
-            /* Empty Chat State */
-            <div className="flex h-full items-center justify-center flex-col gap-6 text-slate-400 p-8 select-none bg-slate-50/20 dark:bg-slate-900/10">
-              <div className="relative">
-                {/* Inner ring */}
-                <div className="w-24 h-24 rounded-full bg-blue-50 dark:bg-blue-950/40 border border-blue-100/50 dark:border-blue-900/30 flex items-center justify-center text-blue-500 animate-pulse">
-                  <CustomerServiceOutlined style={{ fontSize: 44 }} />
-                </div>
-                {/* Pulsing glow dot */}
-                <div className="absolute -top-1 -right-1 w-3 h-3 bg-emerald-500 rounded-full border-2 border-white dark:border-slate-900 shadow-sm" />
-              </div>
 
-              <div className="text-center max-w-sm">
-                <Title level={4} className="!text-slate-700 dark:!text-slate-300 font-extrabold tracking-tight mb-2">
-                  Support Chat Desk
-                </Title>
-                <Text type="secondary" className="text-xs text-slate-400 dark:text-slate-500 block mb-6">
-                  Select a ticket from the live queue to begin assisting driver partners and customers.
-                </Text>
-              </div>
+                <div className="flex min-h-0 flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    {(otherOwner || waitingForInfo(selected)) && isOpen(selected) && (
+                      <div className="shrink-0 space-y-1.5 border-b border-gray-100 px-4 py-2 dark:border-gray-800">
+                        {otherOwner && (
+                          <p className="m-0 text-[12px] text-gray-600 dark:text-gray-300">
+                            <span className="font-medium">{otherOwner}</span> is handling this. You can still reply — {person.name} sees every reply as T2Drive Support.
+                          </p>
+                        )}
+                        {waitingForInfo(selected) && (
+                          <div className="flex items-center justify-between gap-2 text-[12px] text-sky-800 dark:text-sky-200">
+                            <span className="inline-flex items-center gap-1.5">
+                              <HelpCircle size={13} /> You asked {person.name} for more details. It moves back to “Needs your reply” when they answer.
+                            </span>
+                            {canManage && (
+                              <Button size="small" type="link" loading={busy === "info"} onClick={() => manage(selected, { needs_info: false }, "info")}>
+                                Clear
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-              <div className="grid grid-cols-2 gap-4 w-full max-w-sm pt-6 border-t border-slate-100 dark:border-slate-800">
-                <div className="bg-slate-50/50 dark:bg-slate-900/30 border border-slate-100 dark:border-slate-800/80 p-4 rounded-xl flex items-center justify-between shadow-sm">
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 tracking-wider block mb-1">
-                      Active Drivers
-                    </span>
-                    <span className="text-2xl font-black text-blue-600 dark:text-blue-400 leading-none">
-                      {driverActiveCount}
-                    </span>
-                    <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-2 font-medium">
-                      Waiting in queue
-                    </span>
-                  </div>
-                  <div className="w-10 h-10 rounded-full bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center text-lg">
-                    <UserOutlined />
-                  </div>
-                </div>
+                    <ChatThread
+                      messages={messages}
+                      loading={messagesLoading}
+                      meId={meId}
+                      personName={person.name}
+                      agentNames={agentNames}
+                      firstUnreadId={firstUnreadId}
+                      onRetry={(m) => emitMessage(selected, m.message, m.id)}
+                    />
 
-                <div className="bg-slate-50/50 dark:bg-slate-900/30 border border-slate-100 dark:border-slate-800/80 p-4 rounded-xl flex items-center justify-between shadow-sm">
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-bold uppercase text-slate-400 dark:text-slate-500 tracking-wider block mb-1">
-                      Active Customers
-                    </span>
-                    <span className="text-2xl font-black text-amber-500 dark:text-amber-400 leading-none">
-                      {customerActiveCount}
-                    </span>
-                    <span className="text-[9px] text-slate-400 dark:text-slate-500 mt-2 font-medium">
-                      Waiting in queue
-                    </span>
+                    {isOpen(selected) ? (
+                      canReply ? (
+                        <div className="shrink-0 border-t border-gray-100 p-3 dark:border-gray-800">
+                          <div className="rounded-xl border border-gray-200 bg-white focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-500/15 dark:border-gray-700 dark:bg-gray-900">
+                            <Input.TextArea
+                              variant="borderless"
+                              value={reply}
+                              onChange={(e) => setReply(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                                  e.preventDefault();
+                                  send();
+                                }
+                              }}
+                              autoSize={{ minRows: 2, maxRows: 7 }}
+                              placeholder={`Write to ${person.name}…`}
+                              aria-label="Reply"
+                              className="!px-3 !pt-2.5"
+                            />
+                            <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-2 py-1.5 dark:border-gray-800">
+                              <div className="flex items-center gap-1">
+                                <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: templateItems, onClick: ({ key }) => applyTemplate(key) }}>
+                                  <Button size="small" type="text" icon={<FileText size={14} />}>
+                                    Templates <ChevronDown size={12} className="text-gray-400" />
+                                  </Button>
+                                </Dropdown>
+                                {canManage && (
+                                  <Button
+                                    size="small"
+                                    type="text"
+                                    icon={<HelpCircle size={14} />}
+                                    className={askInfo ? "!text-sky-700 dark:!text-sky-300" : ""}
+                                    onClick={() => {
+                                      if (askInfo) setAskInfo(false);
+                                      else applyTemplate("__info");
+                                    }}
+                                  >
+                                    {askInfo ? "Asking for details" : "Not clear?"}
+                                  </Button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="hidden text-[11px] text-gray-400 sm:inline">Enter to send · Shift+Enter new line</span>
+                                <Button type="primary" size="small" icon={<SendHorizontal size={14} />} disabled={!reply.trim() || !isConnected} onClick={send}>
+                                  Send
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                          {(askInfo || (canManage && !selected.assigned_to)) && (
+                            <p className="m-0 mt-1.5 px-1 text-[11.5px] text-gray-500 dark:text-gray-400">
+                              {[canManage && !selected.assigned_to ? "Sending assigns this ticket to you." : "", askInfo ? "It will wait for their answer under “Waiting on them”." : ""].filter(Boolean).join(" ")}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="m-0 shrink-0 border-t border-gray-100 px-4 py-3 text-[12.5px] text-gray-500 dark:border-gray-800 dark:text-gray-400">Your role can read tickets but not reply.</p>
+                      )
+                    ) : (
+                      <div className="flex shrink-0 items-center gap-2 border-t border-gray-100 px-4 py-3 text-[12.5px] text-gray-500 dark:border-gray-800 dark:text-gray-400">
+                        <CheckCheck size={15} className="text-emerald-500" />
+                        {selected.status === "closed"
+                          ? `${person.name} ended this chat.`
+                          : `Resolved${selected.resolved_by_name ? ` by ${selected.resolved_by === meId ? "you" : selected.resolved_by_name}` : ""}.`}{" "}
+                        Replies are off — they can open a new ticket from the app.
+                      </div>
+                    )}
                   </div>
-                  <div className="w-10 h-10 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-500 dark:text-amber-400 flex items-center justify-center text-lg">
-                    <UserOutlined />
-                  </div>
+
+                  {showDetails && (
+                    <TicketDetails
+                      ticket={selected}
+                      agents={agents}
+                      meId={meId}
+                      canManage={canManage}
+                      busy={busy}
+                      onManage={(patch, key) => manage(selected, patch, key)}
+                      onOpenProfile={() =>
+                        sideOf(selected) === "drivers"
+                          ? navigate(person.id ? `/drivers/${encodeURIComponent(person.id)}` : "/drivers")
+                          : navigate("/customers", { state: { openCustomerDrawer: person.id } })
+                      }
+                    />
+                  )}
                 </div>
-              </div>
-            </div>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <Modal
+        open={resolveOpen}
+        onCancel={() => setResolveOpen(false)}
+        onOk={resolve}
+        okText="Resolve ticket"
+        okButtonProps={{ loading: resolving }}
+        title="Resolve this ticket?"
+        centered
+        className="vd-modal"
+      >
+        <div className="space-y-3 pt-1">
+          <p className="m-0 text-[13px] text-gray-600 dark:text-gray-300">
+            The live chat closes in {person?.name}'s app and they go back to the help bot. They can open a new ticket if they need more help.
+          </p>
+          {selected && ourTurn(selected) && (
+            <p className="m-0 flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+              Their last message hasn't been answered yet.
+            </p>
           )}
-        </Content>
-
-        <style>{`
-        /* Premium custom segment switch button elements overrides */
-        .scrollbar-hide::-webkit-scrollbar {
-          display: none;
-        }
-
-        /* Search input bar overrides */
-        .premium-search-input.ant-input-affix-wrapper {
-          border-radius: 6px !important;
-          background-color: #f8fafc !important;
-          border: 1px solid #e2e8f0 !important;
-          height: 36px !important;
-        }
-        .dark .premium-search-input.ant-input-affix-wrapper {
-          background-color: #0f172a !important;
-          border-color: #334155 !important;
-        }
-        .premium-search-input.ant-input-affix-wrapper-focused {
-          border-color: #3b82f6 !important;
-          box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1) !important;
-        }
-
-        /* Chat input compact overrides */
-        .premium-chat-input-wrapper.ant-space-compact {
-          border: 1px solid #e2e8f0 !important;
-          background-color: #ffffff !important;
-          border-radius: 8px !important;
-          overflow: hidden;
-        }
-        .dark .premium-chat-input-wrapper.ant-space-compact {
-          border-color: #334155 !important;
-          background-color: #0f172a !important;
-        }
-        .premium-chat-input-wrapper.ant-space-compact:focus-within {
-          border-color: #3b82f6 !important;
-          box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.1) !important;
-        }
-        .premium-chat-input.ant-input-affix-wrapper {
-          border: none !important;
-          background-color: transparent !important;
-          box-shadow: none !important;
-          height: 40px !important;
-        }
-        .dark .premium-chat-input.ant-input-affix-wrapper input {
-          color: #f1f5f9 !important;
-        }
-        .premium-chat-send-btn.ant-btn {
-          border: none !important;
-          height: 40px !important;
-          border-radius: 0px !important;
-          background-color: #2563eb !important;
-          font-weight: 700 !important;
-        }
-        .premium-chat-send-btn.ant-btn:hover {
-          background-color: #1d4ed8 !important;
-        }
-
-        /* Custom scrollbar styling */
-        .custom-scrollbar::-webkit-scrollbar {
-          width: 5px;
-          height: 5px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-          background: transparent;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: #cbd5e1;
-          border-radius: 3px;
-        }
-        .dark .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: #334155;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: #94a3b8;
-        }
-      `}</style>
-      </Layout>
+          <div>
+            <label htmlFor="resolve-note" className="mb-1.5 block text-[13px] font-medium text-gray-900 dark:text-gray-50">
+              Resolution note <span className="font-normal text-gray-400">(optional, for the team)</span>
+            </label>
+            <Input.TextArea id="resolve-note" rows={3} maxLength={2000} showCount value={resolveNote} onChange={(e) => setResolveNote(e.target.value)} placeholder="What was the problem and how was it fixed?" />
+          </div>
+          <Checkbox checked={sendClosing} onChange={(e) => setSendClosing(e.target.checked)}>
+            Send a closing message to {person?.name}
+          </Checkbox>
+          {sendClosing && <p className="m-0 -mt-1 pl-6 text-[12px] text-gray-500 dark:text-gray-400">"{CLOSING_MESSAGE}"</p>}
+        </div>
+      </Modal>
     </div>
   );
 };

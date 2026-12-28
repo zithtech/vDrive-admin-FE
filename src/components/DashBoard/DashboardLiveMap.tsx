@@ -1,83 +1,97 @@
-import { Typography, Button } from "antd";
-import { GoogleMap, Marker, useLoadScript } from "@react-google-maps/api";
+import React from "react";
+import { useNavigate } from "react-router-dom";
+import { GoogleMap } from "@react-google-maps/api";
+import { useMemo } from "react";
+import { MapPinOff } from "lucide-react";
+import { SectionCard } from "../ui";
+import { useTheme } from "../../contexts/ThemeContext";
+import { mapStyles } from "../../utils/mapStyles";
+import { DEFAULT_MAP_CENTER, MAPS_AUTH_FAILED_TEXT, MAPS_ENV_VAR, isMapsConfigured, useGoogleMaps, useMapsAuthFailed } from "../../config/maps";
+import { useHasPermission } from "../../hooks/usePermission";
+import { useLiveDrivers } from "../../hooks/useLiveDrivers";
+import LiveDriverMap from "../LiveTracking/LiveDriverMap";
+import { summarize } from "../LiveTracking/liveStatus";
+import type { LiveDriver } from "../../api/liveTrackingApi";
 
-const mapContainerStyle = {
-  width: "100%",
-  height: "100%",
-  borderRadius: "16px",
+
+interface DashboardLiveMapProps {
+  ongoingRides?: number;
+}
+
+/** live = online drivers to plot (null when the user can't see driver locations). */
+const MapCanvas: React.FC<{ dark: boolean; live: LiveDriver[] | null; onSelect?: (id: string) => void }> = ({ dark, live, onSelect }) => {
+  const { isLoaded, loadError } = useGoogleMaps();
+  const authFailed = useMapsAuthFailed();
+  if (authFailed) return <MapUnavailable text={MAPS_AUTH_FAILED_TEXT()} />;
+  if (loadError) return <MapUnavailable text="The map couldn't load. Check the Google Maps key." />;
+  if (!isLoaded) return <div className="w-full h-full bg-gray-100 dark:bg-white/5 animate-pulse" />;
+  if (live) return <LiveDriverMap drivers={live} dark={dark} compact onSelect={onSelect} />;
+  return (
+    <GoogleMap
+      mapContainerStyle={{ width: "100%", height: "100%" }}
+      zoom={11}
+      center={DEFAULT_MAP_CENTER}
+      options={{ disableDefaultUI: true, clickableIcons: false, styles: mapStyles(dark) }}
+    />
+  );
 };
 
-const center = {
-  lat: 13.0827,
-  lng: 80.2707, // Chennai coordinates
-};
+const MapUnavailable = ({ text }: { text: string }) => (
+  <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-gray-50 dark:bg-white/[0.03] text-center px-6">
+    <MapPinOff size={20} className="text-gray-400" />
+    <p className="m-0 text-[12px] text-gray-500 dark:text-gray-400">{text}</p>
+  </div>
+);
 
-const DashboardLiveMap = () => {
-  const { isLoaded } = useLoadScript({
-    googleMapsApiKey: "", // Placeholder, will show development mode map
-  });
+const DashboardLiveMap: React.FC<DashboardLiveMapProps> = ({ ongoingRides }) => {
+  const navigate = useNavigate();
+  const dark = useTheme().theme === "dark";
+  // Driver locations need drivers.read; the dashboard itself only needs dashboard.read.
+  const canSeeDrivers = useHasPermission("drivers", "read");
+  const { drivers, connection } = useLiveDrivers(canSeeDrivers);
+  const summary = useMemo(() => summarize(drivers), [drivers]);
+  const onlineDrivers = canSeeDrivers && connection !== "loading" && connection !== "forbidden" ? summary.totalOnline : undefined;
+  const fmt = (n?: number) => (n === undefined || n === null ? "—" : Number(n).toLocaleString("en-IN"));
 
   return (
-    <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-gray-200 dark:border-slate-700 flex flex-col h-full w-full relative">
-      <div className="flex justify-between items-center mb-3 z-10">
-        <Typography.Title level={5} className="!m-0 text-gray-800 dark:text-gray-200 font-bold">
-          Live Map
-        </Typography.Title>
-        <Button type="link" className="text-blue-500 font-semibold p-0 h-auto">
-          View All
-        </Button>
-      </div>
-      
-      <div className="flex-1 w-full rounded-2xl overflow-hidden relative border border-gray-100">
-        {isLoaded ? (
-          <GoogleMap
-            mapContainerStyle={mapContainerStyle}
-            zoom={12}
-            center={center}
-            options={{
-              disableDefaultUI: true,
-              zoomControl: false,
-              styles: [
-                {
-                  featureType: "poi",
-                  elementType: "labels",
-                  stylers: [{ visibility: "off" }],
-                },
-              ],
-            }}
-          >
-            {/* Mock Markers */}
-            <Marker position={{ lat: 13.0827, lng: 80.2707 }} icon={{ url: 'http://maps.google.com/mapfiles/ms/icons/blue-dot.png' }} />
-            <Marker position={{ lat: 13.09, lng: 80.26 }} icon={{ url: 'http://maps.google.com/mapfiles/ms/icons/green-dot.png' }} />
-            <Marker position={{ lat: 13.07, lng: 80.28 }} icon={{ url: 'http://maps.google.com/mapfiles/ms/icons/red-dot.png' }} />
-          </GoogleMap>
-        ) : (
-          <div className="w-full h-full bg-gray-100 dark:bg-slate-700 animate-pulse flex items-center justify-center text-gray-400">
-            Loading Map...
-          </div>
-        )}
+    <SectionCard
+      title="Service area"
+      description="Chennai"
+      className="flex-1 min-h-0 flex flex-col"
+      bodyClassName="flex-1 flex flex-col p-3"
+      action={
+        <button
+          type="button"
+          onClick={() => navigate(canSeeDrivers ? "/live-tracking" : "/drivers")}
+          className="text-[12px] font-medium text-brand-600 dark:text-brand-300 hover:underline bg-transparent border-0 cursor-pointer"
+        >
+          Open drivers
+        </button>
+      }
+    >
+      <div className="relative flex-1 min-h-[260px] rounded-lg overflow-hidden border border-gray-100 dark:border-white/10">
+        <div className="absolute inset-0">
+          {isMapsConfigured ? <MapCanvas dark={dark} live={canSeeDrivers ? drivers : null} onSelect={(id) => navigate(`/live-tracking?driver=${encodeURIComponent(id)}`)} /> : <MapUnavailable text={`Map key not configured (${MAPS_ENV_VAR}).`} />}
+        </div>
 
-        {/* Floating Stats Card */}
-        <div className="absolute top-4 right-4 bg-white/95 backdrop-blur shadow-lg rounded-xl p-4 min-w-[120px] border border-gray-100 z-10">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col">
-              <span className="text-gray-500 text-[10px] font-semibold flex items-center gap-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                Live Drivers
-              </span>
-              <span className="text-lg font-bold text-gray-800 leading-tight">342</span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-gray-500 text-[10px] font-semibold flex items-center gap-1">
-                <div className="w-1.5 h-1.5 rounded-full bg-blue-500" />
-                Active Rides
-              </span>
-              <span className="text-lg font-bold text-gray-800 leading-tight">128</span>
-            </div>
+        <div className="absolute top-3 right-3 z-10 rounded-lg border border-gray-200 dark:border-white/10 bg-white/95 dark:bg-gray-900/95 backdrop-blur px-3 py-2 shadow-sm space-y-1.5 min-w-[130px]">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              Drivers online
+            </span>
+            <span className="text-[13px] font-semibold tabular-nums text-gray-900 dark:text-gray-50">{fmt(onlineDrivers)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-brand-500" />
+              Rides ongoing
+            </span>
+            <span className="text-[13px] font-semibold tabular-nums text-gray-900 dark:text-gray-50">{fmt(ongoingRides)}</span>
           </div>
         </div>
       </div>
-    </div>
+    </SectionCard>
   );
 };
 

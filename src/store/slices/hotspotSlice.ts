@@ -2,6 +2,7 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import axios from "axios";
+import { asApiError } from "../../utils/apiError";
 
 export interface Hotspot {
   id: string;
@@ -86,7 +87,8 @@ export const fetchHotspotById = createAsyncThunk(
     try {
       const response = await axiosIns.get(`/api/hotspots/${id}`);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch hotspot");
     }
   },
@@ -106,7 +108,8 @@ export const createHotspot = createAsyncThunk(
     try {
       const response = await axiosIns.post("/api/hotspots", data);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to create hotspot");
     }
   },
@@ -132,7 +135,8 @@ export const updateHotspot = createAsyncThunk(
     try {
       const response = await axiosIns.put(`/api/hotspots/${id}`, data);
       return response.data.data;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to update hotspot");
     }
   },
@@ -145,7 +149,8 @@ export const deleteHotspot = createAsyncThunk(
     try {
       await axiosIns.delete(`/api/hotspots/${id}`);
       return id;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to delete hotspot");
     }
   },

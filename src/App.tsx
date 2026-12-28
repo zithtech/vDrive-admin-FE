@@ -1,23 +1,22 @@
-import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo } from "react";
+import React, { useState, useEffect, lazy, Suspense, useCallback, useMemo, useRef } from "react";
 import { logger } from "./utils/logger";
 import axiosIns from "./api/axios";
-import { Moon, UserPlus, ShieldCheck, Headphones } from "lucide-react";
+import { supportApi } from "./api/supportApi";
+import { Moon, Sun, UserPlus, ShieldCheck, Headphones, ChevronDown, ChevronsLeft, LayoutDashboard, Users, Route, Tags, ChartColumn, LifeBuoy, Menu as MenuIcon, X } from "lucide-react";
+import { HeaderIconButton } from "./components/ui";
 
 import {
   // TeamOutlined,
   UserOutlined,
   LogoutOutlined,
-  MenuOutlined,
   EnvironmentOutlined,
   ArrowRightOutlined,
   CheckCircleOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
   SettingOutlined,
   // CustomerServiceOutlined,
 } from "@ant-design/icons";
 import type { MenuProps } from "antd";
-import { Layout, Menu, Avatar, ConfigProvider, Button, Drawer, App as AntdApp, theme, Dropdown } from "antd";
+import { Layout, Menu, Avatar, ConfigProvider, Button, Drawer, App as AntdApp, theme, Dropdown, Tooltip } from "antd";
 import logoDark from "./assets/logo.png";
 import logoLight from "./assets/logo-light.png";
 import {
@@ -30,9 +29,9 @@ import {
 import { useAppDispatch, useAppSelector } from "./store/hooks";
 import { logoutAsync, fetchCurrentUser } from "./store/slices/authSlice";
 import { fetchDrivers } from "./store/slices/driverSlice";
-import FullScreenLoader from "./components/FullScreenLoader";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { AntdStaticHolder, notificationApi } from "./utilities/antdStaticHolder";
+import { getPreferences } from "./utils/preferences";
 import { useSocket } from "./hooks/useSocket";
 import { notification } from "antd";
 import { useAdminTripAlert } from "./hooks/useAdminTripAlert";
@@ -48,51 +47,82 @@ import RouteLoadingFallback from "./components/RouteLoadingFallback";
 
 
 const SignUp = lazy(
-  () => import("./signup/Signup") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./signup/Signup") as Promise<{ default: React.ComponentType }>,
 );
-const Login = lazy(() => import("./login/Login") as Promise<{ default: React.ComponentType<any> }>);
+const Login = lazy(() => import("./login/Login") as Promise<{ default: React.ComponentType }>);
 const ResetPassword = lazy(
-  () => import("./login/ResetPassword") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./login/ResetPassword") as Promise<{ default: React.ComponentType }>,
 );
 const VerifyEmail = lazy(
-  () => import("./pages/VerifyEmail") as Promise<{ default: React.ComponentType<any> }>,
+  () => import("./pages/VerifyEmail") as Promise<{ default: React.ComponentType }>,
 );
+
+/** Socket payloads the shell reacts to. Only the fields read here are typed. */
+interface DriverSocketEvent {
+  eventType?: string;
+  message?: string;
+}
+interface KycCallEvent {
+  sessionId?: string;
+  action?: string;
+}
+type TripPlace = string | { address?: string };
+interface NewTripAlert {
+  id?: string | number;
+  pickupLocation?: TripPlace;
+  dropoffLocation?: TripPlace;
+}
+type NewUserAlert = {
+  id?: string | number;
+  full_name?: string;
+  fullName?: string;
+  phone_number?: string;
+  phoneNumber?: string;
+};
+interface VerificationAlert {
+  tripId?: string | number;
+  driverId?: string | number;
+}
+const placeText = (place?: TripPlace) =>
+  (typeof place === "string" ? place : place?.address) || "N/A";
 
 const { Content, Sider, Header } = Layout;
 
-const Logo: React.FC<{ collapsed: boolean; onToggle: () => void; isDarkMode?: boolean }> = ({ collapsed, onToggle, isDarkMode }) => (
-  <div className="flex flex-col w-full">
-    <div
-      className={`flex items-center h-[64px] border-b border-gray-200 dark:border-slate-800 transition-all duration-300 ${collapsed ? "justify-center" : "justify-center px-4"
-        }`}
-    >
-      <div className="flex items-center gap-2 overflow-hidden">
-        <img
-          src={isDarkMode ? logoLight : logoDark}
-          alt=""
-          className="w-8 h-8 object-contain"
-        />
-        {!collapsed && (
-          <span className="font-bold text-lg text-slate-900 dark:text-white whitespace-nowrap truncate">
-            T2Drive Admin
-          </span>
-        )}
+const Logo: React.FC<{ collapsed: boolean; onToggle: () => void; isDarkMode?: boolean }> = ({ collapsed, onToggle, isDarkMode }) =>
+  collapsed ? (
+    <div className="flex items-center justify-center h-[64px] border-b border-gray-200 dark:border-gray-800">
+      <Tooltip title="Expand sidebar" placement="right">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label="Expand sidebar"
+          className="w-10 h-10 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800"
+        >
+          <img src={isDarkMode ? logoLight : logoDark} alt="T2Drive" className="w-8 h-8 object-contain" />
+        </button>
+      </Tooltip>
+    </div>
+  ) : (
+    <div className="flex items-center justify-between gap-2 h-[64px] px-4 border-b border-gray-200 dark:border-gray-800">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <img src={isDarkMode ? logoLight : logoDark} alt="" className="w-8 h-8 object-contain shrink-0" />
+        <span className="flex flex-col min-w-0">
+          <span className="font-bold text-[15px] leading-tight text-gray-900 dark:text-gray-50 truncate">T2Drive</span>
+          <span className="text-[11px] leading-tight text-gray-500 dark:text-gray-400">Admin console</span>
+        </span>
       </div>
+      <Tooltip title="Collapse sidebar" placement="right">
+        <button
+          type="button"
+          aria-label="Collapse sidebar"
+          onClick={onToggle}
+          className="w-7 h-7 rounded-md flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-400 hover:text-gray-700 hover:bg-gray-100 dark:hover:text-gray-200 dark:hover:bg-gray-800 shrink-0 transition-colors"
+        >
+          <ChevronsLeft size={16} />
+        </button>
+      </Tooltip>
     </div>
-    <div
-      className={`flex items-center h-[48px] border-b border-gray-200 dark:border-slate-800 transition-all duration-300 ${collapsed ? "justify-center" : "justify-end px-4"
-        }`}
-    >
-      <Button
-        type="text"
-        icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-        onClick={onToggle}
-        className="flex-shrink-0 !flex !items-center !justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white"
-        style={{ fontSize: "16px", width: 32, height: 32 }}
-      />
-    </div>
-  </div>
-);
+  );
 
 const siderStyle: React.CSSProperties = {
   height: "100vh",
@@ -103,11 +133,30 @@ const siderStyle: React.CSSProperties = {
   zIndex: 100,
   transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
 };
+const TOP_GROUP_ICONS: Record<string, React.ReactNode> = {
+  dashboard: <LayoutDashboard size={16} strokeWidth={1.9} />,
+  users_drivers: <Users size={16} strokeWidth={1.9} />,
+  trips: <Route size={16} strokeWidth={1.9} />,
+  plans: <Tags size={16} strokeWidth={1.9} />,
+  revenue: <ChartColumn size={16} strokeWidth={1.9} />,
+  support: <LifeBuoy size={16} strokeWidth={1.9} />,
+};
+
+const initialsOf = (name?: string) =>
+  (name || "A")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("") || "A";
+
 const RootLayout: React.FC = () => {
   const dispatch = useAppDispatch();
   const { isAuthenticated, loading, currentUser, role } = useAppSelector((state) => state.auth);
-  const { drivers } = useAppSelector((state: any) => state.drivers);
+  const { drivers } = useAppSelector((state) => state.drivers);
   const location = useLocation();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
   const { isDarkMode, toggleTheme } = useTheme();
 
   const activeTopGroup = useMemo(() => getTopGroupByPath(location.pathname), [location.pathname]);
@@ -115,7 +164,7 @@ const RootLayout: React.FC = () => {
   const awaitingCount = useMemo(() => {
     if (!drivers || !Array.isArray(drivers)) return 0;
     return drivers.filter(
-      (d: any) =>
+      (d) =>
         d.status === "pending" ||
         d.status === "pending_verification" ||
         d.onboarding_status === "DOCS_SUBMITTED" ||
@@ -124,6 +173,7 @@ const RootLayout: React.FC = () => {
   }, [drivers]);
 
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
+  const refreshTicketCountRef = useRef<() => void>(() => undefined);
   const [pendingVerificationsCount, setPendingVerificationsCount] = useState(0);
   const [videoKycModalOpen, setVideoKycModalOpen] = useState(false);
   const [activeKycSession, setActiveKycSession] = useState<KycSessionData | null>(null);
@@ -141,23 +191,20 @@ const RootLayout: React.FC = () => {
     const fetchTicketCount = async () => {
       if (!canReadSupportTickets) return;
       try {
-        const { data: tickets } = await axiosIns.get("/api/support-management/tickets", {
-          silent: true,
-        } as any);
-        if (tickets?.data?.tickets) {
-          setOpenTicketsCount(tickets.data.tickets.filter((t: any) => t.status === "open").length);
-        }
+        const counts = await supportApi.counts();
+        if (counts) setOpenTicketsCount(counts.driver.active + counts.user.active);
       } catch (e) {
         console.error("Failed to fetch support ticket count", e);
       }
     };
+    refreshTicketCountRef.current = fetchTicketCount;
 
     const fetchPendingVerifications = async () => {
       if (!canReadTripVerifications) return;
       try {
         const { data: verifications } = await axiosIns.get("/api/trip-verification/pending", {
           silent: true,
-        } as any);
+        });
         if (verifications?.success) {
           setPendingVerificationsCount(verifications.data.length || 0);
         }
@@ -187,7 +234,7 @@ const RootLayout: React.FC = () => {
   useEffect(() => {
     if (!socket) return;
 
-    const handleDriverEvent = (data: any) => {
+    const handleDriverEvent = (data: DriverSocketEvent) => {
       if (
         data.eventType === "TRIP_VERIFICATION_APPROVED" ||
         data.eventType === "TRIP_VERIFICATION_REJECTED"
@@ -210,6 +257,7 @@ const RootLayout: React.FC = () => {
       else if (data.eventType === "SUBSCRIPTION_ACTIVATED") title = "New Subscription";
       else if (data.eventType === "SUBSCRIPTION_RENEWED") title = "Subscription Renewed";
 
+      if (!getPreferences().alertDriverActivity) return; // turned off in Settings
       notificationApi?.info({
         message: title,
         description: data.message,
@@ -220,47 +268,50 @@ const RootLayout: React.FC = () => {
 
     socket.on("driver_event", handleDriverEvent);
 
-    socket.on("newSupportMessageNotification", (data: any) => {
+    // Support: keep the badge honest and toast new messages unless the inbox is already open.
+    let countTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshTicketCount = () => {
+      clearTimeout(countTimer);
+      countTimer = setTimeout(() => refreshTicketCountRef.current(), 800);
+    };
+    const onSupportMessage = (data: { message?: string; ticketId?: string; ticket_id?: string }) => {
+      if (pathnameRef.current.startsWith("/support-tickets") || !getPreferences().alertSupport) return;
       notificationApi?.info({
-        message: "New Support Message",
-        description: data.message,
+        message: "New support message",
+        description: data?.message,
         placement: "bottomRight",
         duration: 4,
-        onClick: () => navigate(`/support-tickets?ticketId=${data.ticketId}`),
+        onClick: () => navigate(`/support-tickets?ticketId=${data?.ticketId ?? data?.ticket_id}`),
       });
-    });
+    };
+    socket.on("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+    socket.on("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+    socket.on("ADMIN_SUPPORT_TICKET_UPDATED", refreshTicketCount);
 
     socket.on("ADMIN_TRIP_VERIFICATION_REQUESTED", () => {
       setPendingVerificationsCount((prev) => prev + 1);
     });
 
-    socket.on("ADMIN_SUPPORT_TICKET_CLOSED", () => {
-      setOpenTicketsCount((prev) => Math.max(0, prev - 1));
-    });
+    socket.on("ADMIN_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+    socket.on("ADMIN_USER_SUPPORT_TICKET_CLOSED", refreshTicketCount);
 
-    socket.on("ADMIN_SUPPORT_TICKET_ALERT", (newTicket: any) => {
-      setOpenTicketsCount((prev) => prev + 1);
+    const onNewTicket = (who: "driver" | "rider") => (newTicket: { id?: string; subject?: string }) => {
+      refreshTicketCount();
+      if (!getPreferences().alertSupport) return;
       notificationApi?.info({
-        message: "New Driver Support Ticket",
-        description: newTicket.subject || "A driver has created a new support ticket.",
+        message: who === "driver" ? "Driver needs support" : "Rider needs support",
+        description: newTicket?.subject || `A ${who} asked to talk to an agent.`,
         placement: "topRight",
         duration: 5,
-        onClick: () => navigate(`/support-tickets?ticketId=${newTicket.id}`),
+        onClick: () => navigate(`/support-tickets?ticketId=${newTicket?.id}`),
       });
-    });
+    };
+    const onDriverTicket = onNewTicket("driver");
+    const onRiderTicket = onNewTicket("rider");
+    socket.on("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+    socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", onRiderTicket);
 
-    socket.on("ADMIN_SUPPORT_USER_TICKET_ALERT", (newTicket: any) => {
-      setOpenTicketsCount((prev) => prev + 1);
-      notificationApi?.info({
-        message: "New Customer Support Ticket",
-        description: newTicket.subject || "A customer has created a new support ticket.",
-        placement: "topRight",
-        duration: 5,
-        onClick: () => navigate(`/support-tickets?ticketId=${newTicket.id}`),
-      });
-    });
-
-    socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: any) => {
+    socket.on("ADMIN_NEW_VIDEO_KYC_REQUEST", (kycData: IncomingKycCallItem) => {
       logger.info("📹 [Socket] Incoming Video KYC Request:", kycData);
       dispatch(fetchDrivers());
       if (kycData?.sessionId) {
@@ -281,7 +332,7 @@ const RootLayout: React.FC = () => {
       setIncomingKycCalls((prev) => prev.filter((item) => item.sessionId !== sessionId));
     };
 
-    socket.on("ADMIN_VIDEO_KYC_CANCELLED", (data: any) => {
+    socket.on("ADMIN_VIDEO_KYC_CANCELLED", (data: KycCallEvent) => {
       dispatch(fetchDrivers());
       removeIncomingCall(data?.sessionId);
       if (data?.action !== "HANGUP" && data?.action !== "TIMEOUT") {
@@ -294,23 +345,28 @@ const RootLayout: React.FC = () => {
       }
     });
 
-    socket.on("VIDEO_KYC_CALL_ACCEPTED", (data: any) => {
+    socket.on("VIDEO_KYC_CALL_ACCEPTED", (data: KycCallEvent) => {
       removeIncomingCall(data?.sessionId);
       dispatch(fetchDrivers());
     });
 
-    socket.on("VIDEO_KYC_CALL_TIMEOUT", (data: any) => {
+    socket.on("VIDEO_KYC_CALL_TIMEOUT", (data: KycCallEvent) => {
       removeIncomingCall(data?.sessionId);
       dispatch(fetchDrivers());
     });
 
     return () => {
       socket.off("driver_event", handleDriverEvent);
-      socket.off("newSupportMessageNotification");
+      clearTimeout(countTimer);
+      socket.off("ADMIN_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+      socket.off("ADMIN_USER_SUPPORT_MESSAGE_NOTIFICATION", onSupportMessage);
+      socket.off("ADMIN_SUPPORT_TICKET_UPDATED", refreshTicketCount);
       socket.off("ADMIN_TRIP_VERIFICATION_REQUESTED");
-      socket.off("ADMIN_SUPPORT_TICKET_CLOSED");
-      socket.off("ADMIN_SUPPORT_TICKET_ALERT");
-      socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT");
+      // Named handlers: a bare off() here would also strip the Support page's own listeners.
+      socket.off("ADMIN_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+      socket.off("ADMIN_USER_SUPPORT_TICKET_CLOSED", refreshTicketCount);
+      socket.off("ADMIN_SUPPORT_TICKET_ALERT", onDriverTicket);
+      socket.off("ADMIN_SUPPORT_USER_TICKET_ALERT", onRiderTicket);
       socket.off("ADMIN_NEW_VIDEO_KYC_REQUEST");
       socket.off("ADMIN_VIDEO_KYC_CANCELLED");
       socket.off("VIDEO_KYC_CALL_ACCEPTED");
@@ -319,7 +375,7 @@ const RootLayout: React.FC = () => {
   }, [socket]);
 
   const handleNewTrip = useCallback(
-    (newTrip: any) => {
+    (newTrip: NewTripAlert) => {
       logger.info("New trip received", newTrip);
 
       const key = `trip-${newTrip.id}`; // unique key per notification
@@ -339,7 +395,7 @@ const RootLayout: React.FC = () => {
               <div>
                 <div style={{ fontSize: 11, color: "#888", fontWeight: 500 }}>PICKUP</div>
                 <div style={{ fontSize: 13, color: "#000" }}>
-                  {newTrip.pickupLocation?.address || newTrip.pickupLocation || "N/A"}
+                  {placeText(newTrip.pickupLocation)}
                 </div>
               </div>
             </div>
@@ -350,7 +406,7 @@ const RootLayout: React.FC = () => {
               <div>
                 <div style={{ fontSize: 11, color: "#888", fontWeight: 500 }}>DROP-OFF</div>
                 <div style={{ fontSize: 13, color: "#000" }}>
-                  {newTrip.dropoffLocation?.address || newTrip.dropoffLocation || "N/A"}
+                  {placeText(newTrip.dropoffLocation)}
                 </div>
               </div>
             </div>
@@ -391,7 +447,7 @@ const RootLayout: React.FC = () => {
   useAdminTripAlert(handleNewTrip);
 
   const handleNewUser = useCallback(
-    (newUser: any) => {
+    (newUser: NewUserAlert) => {
       logger.info("New user registered", newUser);
 
       const key = `user-${newUser.id || Date.now()}`;
@@ -450,7 +506,7 @@ const RootLayout: React.FC = () => {
   useUserAlert(handleNewUser);
 
   const handleNewVerification = useCallback(
-    (data: any) => {
+    (data: VerificationAlert) => {
       logger.info("New trip verification requested", data);
 
       const key = `verify-${data.tripId || Date.now()}`;
@@ -551,6 +607,22 @@ const RootLayout: React.FC = () => {
     }
   };
 
+  const activeGroupLabel = TOP_LEVEL_GROUPS.find((g) => g.key === activeTopGroup)?.label;
+  const selectedMenuKeys = location.pathname.startsWith("/PricingAndFareRules")
+    ? ["/PricingAndFareRules"]
+    : location.pathname === "/driver-applications" && location.search.includes("view=video_kyc")
+      ? ["/driver-video-kyc"]
+      : location.pathname.startsWith("/drivers/")
+        ? ["/drivers"]
+        : location.pathname.startsWith("/riders/")
+          ? ["/customers"]
+          : [location.pathname];
+  const roleLabel = role === "super_admin" ? "Super admin" : "Admin";
+  const handleLogout = async () => {
+    await dispatch(logoutAsync());
+    navigate("/login");
+  };
+
   // Sidebar items are derived from the module registry — one place to add a page.
   const menuItems = React.useMemo<MenuProps["items"]>(
     () =>
@@ -564,72 +636,99 @@ const RootLayout: React.FC = () => {
       theme={{
         algorithm: isDarkMode ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: "#1d2a5c",
-          colorPrimaryBg: "#ffffff",
+          colorPrimary: isDarkMode ? "#60a5fa" : "#2563eb",
+          colorLink: isDarkMode ? "#93c5fd" : "#2563eb",
+          colorSuccess: "#059669",
+          colorWarning: "#d97706",
+          colorError: "#e11d48",
+          borderRadius: 8,
+          borderRadiusLG: 12,
+          colorBgLayout: isDarkMode ? "#0b1120" : "#f6f7f9",
+          colorBgContainer: isDarkMode ? "#111827" : "#ffffff",
+          colorBgElevated: isDarkMode ? "#161f30" : "#ffffff",
+          colorBorder: isDarkMode ? "#1f2937" : "#e2e5ea",
+          colorBorderSecondary: isDarkMode ? "#1a2333" : "#eef0f3",
+          controlHeight: 34,
           fontFamily:
             "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
         },
         components: {
           Layout: {
             siderBg: "transparent",
-            bodyBg: isDarkMode ? "#0f172a" : "#F8FAFC",
-            headerBg: isDarkMode ? "#0f172a" : "#ffffff",
+            bodyBg: isDarkMode ? "#0b1120" : "#f6f7f9",
+            headerBg: isDarkMode ? "#111827" : "#ffffff",
           },
           Menu: {
             itemBg: "transparent",
-            itemSelectedBg: "transparent",
-            itemSelectedColor: isDarkMode ? "#4096ff" : "#3b82f6",
-            itemColor: isDarkMode ? "#94a3b8" : "#475569",
-            itemHoverColor: isDarkMode ? "#ffffff" : "#3b82f6",
-            itemHoverBg: isDarkMode ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.02)",
+            itemSelectedBg: isDarkMode ? "rgba(96,165,250,0.16)" : "#eff6ff",
+            itemSelectedColor: isDarkMode ? "#bfdbfe" : "#1d4ed8",
+            itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
+            itemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
+            itemHoverBg: isDarkMode ? "rgba(255,255,255,0.04)" : "#f3f4f6",
             itemBorderRadius: 8,
-            itemMarginInline: 8,
+            itemMarginInline: 10,
             iconSize: 16,
             itemHeight: 36,
+            horizontalItemSelectedColor: isDarkMode ? "#bfdbfe" : "#1d4ed8",
+            horizontalItemHoverColor: isDarkMode ? "#f3f4f6" : "#111827",
+            activeBarHeight: 2,
           },
           Typography: {
             titleMarginBottom: 0,
             titleMarginTop: 0,
           },
           Segmented: {
-            trackBg: "rgb(241,245,249)",
-            itemColor: "#000000",
-            itemSelectedColor: "#1d2a5c",
+            trackBg: isDarkMode ? "#0b1120" : "#f1f3f5",
+            itemColor: isDarkMode ? "#9ca3af" : "#4b5563",
+            itemSelectedColor: isDarkMode ? "#f9fafb" : "#111827",
+            itemSelectedBg: isDarkMode ? "#273244" : "#ffffff",
+          },
+          Card: {
+            borderRadiusLG: 12,
+          },
+          Modal: {
+            borderRadiusLG: 14,
+          },
+          Table: {
+            headerBg: isDarkMode ? "#0f1729" : "#f9fafb",
+            headerColor: isDarkMode ? "#8b95a7" : "#6b7280",
+            rowHoverBg: isDarkMode ? "#162033" : "#f8f9fc",
+            borderColor: isDarkMode ? "#1a2333" : "#f1f3f5",
           },
         },
       }}
     >
       <AntdApp>
         <AntdStaticHolder />
-        {loading && <FullScreenLoader />}
         <Layout hasSider={!isMobile && isAuthenticated && location.pathname !== "/login"}>
           {!isMobile && isAuthenticated && location.pathname !== "/login" && (
             <Sider
               style={siderStyle}
-              className="bg-white dark:bg-slate-900"
+              className="bg-white dark:bg-gray-900"
               collapsed={collapsed}
-              width={250}
+              collapsedWidth={72}
+              width={248}
             >
-              <div className="flex flex-col h-full bg-white dark:bg-slate-900 border-r border-gray-200 dark:border-slate-800">
-                <div className="flex-shrink-0 group">
+              <div className="flex flex-col h-full bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800">
+                <div className="flex-shrink-0">
                   <Logo collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} isDarkMode={isDarkMode} />
                 </div>
 
-                <div className="flex-grow overflow-y-auto pt-2 pb-6 custom-scrollbar">
+                <nav aria-label={activeGroupLabel || "Section"} className="flex-grow overflow-y-auto overflow-x-hidden pt-3 pb-6 custom-scrollbar">
+                  {!collapsed && activeGroupLabel && (
+                    <p className="m-0 px-5 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">
+                      {activeGroupLabel}
+                    </p>
+                  )}
                   <Menu
                     mode="inline"
+                    inlineIndent={14}
                     style={{ borderRight: 0 }}
-                    selectedKeys={
-                      location.pathname.startsWith("/PricingAndFareRules")
-                        ? ["/PricingAndFareRules"]
-                        : [location.pathname]
-                    }
+                    selectedKeys={selectedMenuKeys}
                     items={menuItems}
-                    className="font-medium text-[13px]"
+                    className="vd-side-menu"
                   />
-                </div>
-
-
+                </nav>
               </div>
             </Sider>
           )}
@@ -640,16 +739,16 @@ const RootLayout: React.FC = () => {
                 isMobile || !isAuthenticated || location.pathname === "/login"
                   ? 0
                   : collapsed
-                    ? 80
-                    : 250,
+                    ? 72
+                    : 248,
               transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
             }}
-            className="bg-[#F8FAFC] dark:bg-[#0f172a]"
+            className="bg-[#f6f7f9] dark:bg-[#0b1120]"
           >
             {isAuthenticated && location.pathname !== "/login" && (
               <Header
                 style={{
-                  padding: "0 24px",
+                  padding: isMobile ? "0 12px" : "0 20px",
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
@@ -658,93 +757,94 @@ const RootLayout: React.FC = () => {
                   left: 0,
                   right: 0,
                   zIndex: 1000,
-                  height: 64,
+                  height: isMobile ? 56 : 64,
                 }}
-                className="bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-slate-800"
+                className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800"
               >
                 <div className="flex-1 flex items-center h-full">
                   {isMobile && (
-                    <div className="flex items-center gap-3">
-                      <Button
-                        type="text"
-                        icon={<MenuOutlined />}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        aria-label="Open menu"
                         onClick={showDrawer}
-                        style={{ fontSize: "16px" }}
-                      />
-                      <img
-                        src={isDarkMode ? logoLight : logoDark}
-                        alt="Logo"
-                        className={`w-8 h-8 object-contain transition-all duration-300`}
-                      />
+                        className="w-9 h-9 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
+                      >
+                        <MenuIcon size={20} />
+                      </button>
+                      <img src={isDarkMode ? logoLight : logoDark} alt="T2Drive" className="w-7 h-7 object-contain" />
+                      {activeGroupLabel && (
+                        <span className="text-[14px] font-semibold text-gray-900 dark:text-gray-50 truncate">{activeGroupLabel}</span>
+                      )}
                     </div>
                   )}
 
                   {!isMobile && (
-                    <Menu
-                      mode="horizontal"
-                      selectedKeys={[activeTopGroup]}
-                      items={TOP_LEVEL_GROUPS.map((group) => ({
-                        key: group.key,
-                        label: <span className="font-semibold text-[14px]">{group.label}</span>,
-                        onClick: () => navigate(group.defaultPath),
-                      }))}
-                      className="border-none bg-transparent flex-1"
-                      style={{ lineHeight: '62px', minWidth: '400px' }}
-                    />
+                    <nav aria-label="Modules" className="flex items-center gap-1 h-full overflow-x-auto no-scrollbar">
+                      {TOP_LEVEL_GROUPS.map((group) => {
+                        const active = activeTopGroup === group.key;
+                        return (
+                          <button
+                            key={group.key}
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => navigate(group.defaultPath)}
+                            className={`relative h-9 px-3 rounded-lg flex items-center gap-2 border-0 cursor-pointer whitespace-nowrap text-[13px] transition-colors ${
+                              active
+                                ? "bg-brand-50 text-brand-700 font-semibold dark:bg-brand-500/15 dark:text-brand-200"
+                                : "bg-transparent text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-100"
+                            }`}
+                          >
+                            <span className={active ? "text-brand-600 dark:text-brand-300" : "text-gray-400 dark:text-gray-500"}>
+                              {TOP_GROUP_ICONS[group.key]}
+                            </span>
+                            {group.label}
+                          </button>
+                        );
+                      })}
+                    </nav>
                   )}
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "16px", paddingLeft: "16px" }}>
+                <div className="flex items-center gap-2 pl-3 shrink-0">
                   {!isMobile && (
-                    <div className="flex items-center gap-1 pr-2">
-                      <div
+                    <div className="flex items-center gap-0.5">
+                      <HeaderIconButton
+                        label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
                         onClick={toggleTheme}
-                        className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                      >
-                        <Moon size={18} strokeWidth={2} />
-                      </div>
+                        icon={isDarkMode ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
+                      />
                       {canReadDrivers && (
-                        <div
+                        <HeaderIconButton
+                          label="Driver applications"
                           onClick={() => navigate("/driver-applications")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {awaitingCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-[#2563eb] text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {awaitingCount > 99 ? '99+' : awaitingCount}
-                            </div>
-                          )}
-                          <UserPlus size={18} strokeWidth={2} />
-                        </div>
+                          icon={<UserPlus size={18} strokeWidth={2} />}
+                          count={awaitingCount}
+                          countClassName="bg-brand-600"
+                        />
                       )}
                       {canReadTripVerifications && (
-                        <div
+                        <HeaderIconButton
+                          label="Trip verifications"
                           onClick={() => navigate("/trip-verifications")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {pendingVerificationsCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-orange-500 text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {pendingVerificationsCount > 99 ? '99+' : pendingVerificationsCount}
-                            </div>
-                          )}
-                          <ShieldCheck size={18} strokeWidth={2} />
-                        </div>
+                          icon={<ShieldCheck size={18} strokeWidth={2} />}
+                          count={pendingVerificationsCount}
+                          countClassName="bg-amber-500"
+                        />
                       )}
                       {canReadSupportTickets && (
-                        <div
+                        <HeaderIconButton
+                          label="Open support tickets"
                           onClick={() => navigate("/support-tickets")}
-                          className="relative flex items-center justify-center w-[32px] h-[32px] rounded-[10px] cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
-                        >
-                          {openTicketsCount > 0 && (
-                            <div className="absolute -top-1 -right-1 bg-red-500 text-white text-[9px] font-bold w-[16px] h-[16px] flex items-center justify-center rounded-full leading-none shadow-sm">
-                              {openTicketsCount > 99 ? '99+' : openTicketsCount}
-                            </div>
-                          )}
-                          <Headphones size={18} strokeWidth={2} />
-                        </div>
+                          icon={<Headphones size={18} strokeWidth={2} />}
+                          count={openTicketsCount}
+                          countClassName="bg-rose-500"
+                        />
                       )}
                     </div>
                   )}
 
+                  {!isMobile && <span aria-hidden className="w-px h-6 bg-gray-200 dark:bg-gray-800 ml-1" />}
                   {!isMobile && (
                     <Dropdown
                       menu={{
@@ -769,43 +869,37 @@ const RootLayout: React.FC = () => {
                             label: <span className="text-[14px]">Logout</span>,
                             icon: <LogoutOutlined className="text-[16px]" />,
                             danger: true,
-                            onClick: async () => {
-                              await dispatch(logoutAsync());
-                              navigate("/login");
-                            },
+                            onClick: handleLogout,
                           },
                         ],
                       }}
                       trigger={["click"]}
                       placement="bottomRight"
                     >
-                      <div className="flex items-center gap-2.5 cursor-pointer border-l border-gray-200 dark:border-slate-700 pl-4 ml-2">
-                        <Avatar
-                          size={32}
-                          icon={<UserOutlined />}
-                          className="border border-gray-200 dark:border-slate-700 shadow-sm"
-                        />
-                        <div className="flex flex-col">
-                          <span className="font-bold text-[13px] text-slate-800 dark:text-white leading-tight">
-                            {currentUser?.name || "Member User"}
+                      <button
+                        type="button"
+                        aria-label="Account menu"
+                        className="flex items-center gap-2.5 cursor-pointer border-0 bg-transparent ml-2 pl-1.5 pr-2 py-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                      >
+                        <Avatar size={32} className="!bg-brand-600 !text-white dark:!bg-brand-500 !text-[12px] !font-semibold">
+                          {initialsOf(currentUser?.name)}
+                        </Avatar>
+                        <span className="hidden lg:flex flex-col text-left max-w-[160px]">
+                          <span className="font-semibold text-[13px] text-gray-900 dark:text-gray-50 leading-tight truncate">
+                            {currentUser?.name || "Admin"}
                           </span>
-                          <span className="text-[10px] text-gray-400 font-bold uppercase tracking-widest leading-tight mt-[1px]">
-                            {role === "super_admin" ? "SUPER ADMIN" : "ADMIN"}
-                          </span>
-                        </div>
-                      </div>
+                          <span className="text-[11px] text-gray-500 dark:text-gray-400 leading-tight mt-[1px]">{roleLabel}</span>
+                        </span>
+                        <ChevronDown size={14} className="text-gray-400" />
+                      </button>
                     </Dropdown>
                   )}
 
                   {isMobile && (
-                    <Button
-                      type="text"
-                      icon={<LogoutOutlined />}
-                      danger
-                      onClick={async () => {
-                        await dispatch(logoutAsync());
-                        navigate("/login");
-                      }}
+                    <HeaderIconButton
+                      label={isDarkMode ? "Switch to light mode" : "Switch to dark mode"}
+                      onClick={toggleTheme}
+                      icon={isDarkMode ? <Sun size={18} strokeWidth={2} /> : <Moon size={18} strokeWidth={2} />}
                     />
                   )}
                 </div>
@@ -813,9 +907,9 @@ const RootLayout: React.FC = () => {
             )}
             <Content>
               <div
-                className={`w-full bg-[#F7F8FB] dark:bg-[#0b1121] overflow-y-auto ${isAuthenticated && location.pathname !== "/login"
+                className={`w-full bg-[#f6f7f9] dark:bg-[#0b1120] overflow-y-auto ${isAuthenticated && location.pathname !== "/login"
                     ? isMobile
-                      ? "pt-16 h-[100dvh]"
+                      ? "pt-14 h-[100dvh]"
                       : "h-[calc(100dvh-64px)]"
                     : "h-[100dvh]"
                   }`}
@@ -827,72 +921,95 @@ const RootLayout: React.FC = () => {
 
           {isAuthenticated && (
             <Drawer
-              title={
-                <div className="flex items-center gap-2">
-                  <img
-                    src={isDarkMode ? logoLight : logoDark}
-                    alt=""
-                    className={`w-8 h-8 object-contain transition-all duration-300`}
-                  />
-                  <span>T2Drive Admin</span>
-                </div>
-              }
               placement="left"
               closable={false}
               onClose={onCloseDrawer}
               open={drawerVisible}
-              width={250}
+              width={280}
+              styles={{ body: { padding: 0 }, header: { display: "none" } }}
+              className="vd-nav-drawer"
             >
               <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  height: "100%",
-                }}
+                className="flex flex-col h-full bg-white dark:bg-gray-900"
                 onTouchStart={handleTouchStart}
                 onTouchMove={handleTouchMove}
                 onTouchEnd={handleTouchEnd}
               >
-                <div className="p-4 border-b border-gray-200 dark:border-slate-800 mb-2">
-                  <div className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Modules</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TOP_LEVEL_GROUPS.map((group) => (
-                      <div
-                        key={group.key}
-                        onClick={() => {
-                          navigate(group.defaultPath);
-                          onCloseDrawer();
-                        }}
-                        className={`px-3 py-2 text-center text-[13px] rounded-lg cursor-pointer transition-colors ${
-                          activeTopGroup === group.key
-                            ? "bg-[#3b82f6] text-white font-medium shadow-sm"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                        }`}
-                      >
-                        {group.label}
-                      </div>
-                    ))}
+                <div className="flex items-center justify-between gap-2 h-14 px-4 border-b border-gray-200 dark:border-gray-800 shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img src={isDarkMode ? logoLight : logoDark} alt="" className="w-8 h-8 object-contain" />
+                    <span className="flex flex-col min-w-0">
+                      <span className="font-bold text-[15px] leading-tight text-gray-900 dark:text-gray-50">T2Drive</span>
+                      <span className="text-[11px] leading-tight text-gray-500 dark:text-gray-400">Admin console</span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close menu"
+                    onClick={onCloseDrawer}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center border-0 bg-transparent cursor-pointer text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="px-3 pt-3 pb-2 shrink-0">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TOP_LEVEL_GROUPS.map((group) => {
+                      const active = activeTopGroup === group.key;
+                      return (
+                        <button
+                          key={group.key}
+                          type="button"
+                          onClick={() => {
+                            navigate(group.defaultPath);
+                            onCloseDrawer();
+                          }}
+                          className={`flex items-center gap-2 px-2.5 h-9 rounded-lg border-0 cursor-pointer text-[12.5px] text-left transition-colors ${
+                            active
+                              ? "bg-brand-50 text-brand-700 font-semibold dark:bg-brand-500/15 dark:text-brand-200"
+                              : "bg-gray-50 text-gray-700 font-medium hover:bg-gray-100 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10"
+                          }`}
+                        >
+                          <span className={active ? "text-brand-600 dark:text-brand-300" : "text-gray-400"}>{TOP_GROUP_ICONS[group.key]}</span>
+                          <span className="truncate">{group.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <div style={{ flex: 1, overflowY: "auto" }}>
+
+                <nav className="flex-1 overflow-y-auto pt-2 pb-4 border-t border-gray-100 dark:border-gray-800 custom-scrollbar">
+                  {activeGroupLabel && (
+                    <p className="m-0 px-5 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-gray-400 dark:text-gray-500">
+                      {activeGroupLabel}
+                    </p>
+                  )}
                   <Menu
-                    theme="dark"
-                    mode="vertical"
-                    selectedKeys={
-                      location.pathname.startsWith("/PricingAndFareRules")
-                        ? ["/PricingAndFareRules"]
-                        : [location.pathname]
-                    }
+                    mode="inline"
+                    inlineIndent={14}
+                    style={{ borderRight: 0 }}
+                    selectedKeys={selectedMenuKeys}
                     items={menuItems}
+                    className="vd-side-menu"
+                    onClick={onCloseDrawer}
                   />
-                </div>
-                <div className="p-4 border-t">
-                  <div className="flex items-center gap-3">
-                    <Avatar size="large" icon={<UserOutlined />} />
-                    <div>
-                      <div className="font-medium">{currentUser?.name || "—"}</div>
-                      <div className="text-xs text-gray-500">{currentUser?.email || "—"}</div>
+                </nav>
+
+                <div className="shrink-0 border-t border-gray-200 dark:border-gray-800 p-3">
+                  <div className="flex items-center gap-3 px-1">
+                    <Avatar size={36} className="!bg-brand-600 !text-white dark:!bg-brand-500 !text-[12px] !font-semibold shrink-0">
+                      {initialsOf(currentUser?.name)}
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <p className="m-0 text-[13px] font-semibold text-gray-900 dark:text-gray-50 truncate">{currentUser?.name || "Admin"}</p>
+                      <p className="m-0 text-[11px] text-gray-500 dark:text-gray-400 truncate">{currentUser?.email || roleLabel}</p>
                     </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 mt-3">
+                    <Button size="small" icon={<UserOutlined />} onClick={() => { navigate("/profile"); onCloseDrawer(); }}>Profile</Button>
+                    <Button size="small" icon={<SettingOutlined />} onClick={() => { navigate("/settings"); onCloseDrawer(); }}>Settings</Button>
+                    <Button size="small" danger icon={<LogoutOutlined />} onClick={handleLogout}>Logout</Button>
                   </div>
                 </div>
               </div>

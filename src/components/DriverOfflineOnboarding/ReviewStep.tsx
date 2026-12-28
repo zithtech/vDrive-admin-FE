@@ -1,16 +1,11 @@
 import React from "react";
-import {
-  UserOutlined,
-  EnvironmentOutlined,
-  FileTextOutlined,
-  CheckCircleFilled,
-  EditOutlined,
-  CloseCircleFilled,
-} from "@ant-design/icons";
+import dayjs from "dayjs";
+import { AlertTriangle, CheckCircle2, MinusCircle, PenLine, ShieldCheck, XCircle } from "lucide-react";
 import type { PersonalDetails } from "./PersonalDetailsStep";
 import type { AddressDetails } from "./AddressStep";
 import type { DocumentItem } from "./DocumentUploadStep";
-import { DOCUMENT_CONFIGS } from "./DocumentUploadStep";
+import { DOCUMENT_CONFIGS } from "./documentConfigs";
+import { StepHeading } from "./FormBits";
 
 interface Props {
   personalDetails: PersonalDetails;
@@ -19,219 +14,120 @@ interface Props {
   onEditStep: (step: number) => void;
 }
 
-const SectionCard: React.FC<{
-  icon: React.ReactNode;
-  title: string;
-  stepIndex: number;
-  gradientClass: string;
-  shadowClass: string;
-  onEdit: () => void;
-  children: React.ReactNode;
-}> = ({ icon, title, gradientClass, shadowClass, onEdit, children }) => (
-  <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 overflow-hidden">
-    <div className="flex items-center justify-between px-5 py-3 bg-slate-50/50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700">
-      <div className="flex items-center gap-3">
-        <div
-          className={`w-8 h-8 rounded-lg bg-gradient-to-br ${gradientClass} flex items-center justify-center text-white shadow-md ${shadowClass}`}
-        >
-          {icon}
-        </div>
-        <h4 className="text-sm font-bold text-slate-800 dark:text-white m-0">
-          {title}
-        </h4>
-      </div>
+const LANGUAGE_LABEL: Record<string, string> = {
+  en: "English", hi: "Hindi", ta: "Tamil", te: "Telugu", kn: "Kannada", ml: "Malayalam", mr: "Marathi", bn: "Bengali", gu: "Gujarati",
+};
+
+const Section: React.FC<{ title: string; onEdit: () => void; children: React.ReactNode }> = ({ title, onEdit, children }) => (
+  <section className="rounded-xl border border-gray-200 dark:border-gray-800">
+    <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 dark:border-gray-800">
+      <h4 className="!m-0 text-[13.5px] font-semibold text-gray-900 dark:text-gray-50">{title}</h4>
       <button
+        type="button"
         onClick={onEdit}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-all"
+        aria-label={`Edit ${title.toLowerCase()}`}
+        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] font-medium text-brand-700 dark:text-brand-300 bg-transparent border-0 cursor-pointer hover:bg-brand-50 dark:hover:bg-brand-500/10"
       >
-        <EditOutlined className="text-[10px]" />
-        Edit
+        <PenLine size={12} /> Edit
       </button>
     </div>
-    <div className="p-5">{children}</div>
+    <div className="px-4 py-3">{children}</div>
+  </section>
+);
+
+const Row: React.FC<{ label: string; value?: React.ReactNode; wide?: boolean; mono?: boolean }> = ({ label, value, wide, mono }) => (
+  <div className={wide ? "col-span-2 sm:col-span-3" : ""}>
+    <dt className="text-[11.5px] text-gray-500 dark:text-gray-400">{label}</dt>
+    <dd className={`m-0 text-[13px] font-medium text-gray-900 dark:text-gray-100 break-words ${mono ? "font-mono" : ""}`}>
+      {value || <span className="text-gray-400 font-normal">—</span>}
+    </dd>
   </div>
 );
 
-const InfoRow: React.FC<{ label: string; value: string }> = ({
-  label,
-  value,
-}) => (
-  <div className="flex flex-col gap-0.5">
-    <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-      {label}
-    </span>
-    <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-      {value || "—"}
-    </span>
-  </div>
-);
-
-const ReviewStep: React.FC<Props> = ({
-  personalDetails,
-  address,
-  documents,
-  onEditStep,
-}) => {
-  const hasAllRequiredDocs = () => {
-    const requiredTypes = ["aadhaar_card", "pan_card", "driving_license", "profile_selfie"];
-    return requiredTypes.every((type) => {
-      const doc = documents.find((d) => d.document_type === type);
-      if (!doc) return false;
-      if (doc.hasFrontBack) {
-        return doc.frontUrl && doc.backUrl;
-      }
-      return doc.frontUrl || doc.document_url;
-    });
-  };
+const ReviewStep: React.FC<Props> = ({ personalDetails: p, address, documents, onEditStep }) => {
+  const docState = DOCUMENT_CONFIGS.map((config) => {
+    const doc = documents.find((d) => d.document_type === config.type);
+    const uploaded = doc?.hasFrontBack ? !!(doc.frontUrl && doc.backUrl) : !!(doc?.frontUrl || doc?.document_url);
+    const thumbs = doc?.hasFrontBack
+      ? [doc.previewFrontUrl || doc.frontUrl, doc.previewBackUrl || doc.backUrl].filter(Boolean)
+      : [doc?.previewFrontUrl || doc?.frontUrl].filter(Boolean);
+    return { config, doc, uploaded, thumbs: thumbs as string[] };
+  });
+  const missing = docState.filter((d) => !d.config.optional && !d.uploaded);
 
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex items-center gap-3 pb-4 border-b border-slate-200 dark:border-slate-700">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25">
-          <CheckCircleFilled className="text-lg" />
-        </div>
-        <div>
-          <h3 className="text-base font-bold text-slate-800 dark:text-white m-0">
-            Review & Submit
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 m-0">
-            Verify all details before creating the driver account
-          </p>
-        </div>
+    <div className="space-y-4">
+      <StepHeading title="Review & submit" description="Check everything once. You can jump back to any step with Edit." />
+
+      <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 dark:border-emerald-500/25 dark:bg-emerald-500/10 px-3.5 py-3">
+        <ShieldCheck size={18} className="text-emerald-600 dark:text-emerald-400 shrink-0 mt-px" />
+        <p className="m-0 text-[12.5px] text-emerald-800 dark:text-emerald-300">
+          <strong>Auto-approved.</strong> The driver is created as <strong>Active</strong> with KYC verified and can sign in to the driver app straight away.
+        </p>
       </div>
 
-      {/* Status Banner */}
-      <div className="flex items-center gap-3 p-4 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-900/20 dark:to-teal-900/20 border border-emerald-200 dark:border-emerald-800">
-        <div className="w-8 h-8 rounded-full bg-emerald-500 flex items-center justify-center text-white flex-shrink-0">
-          <CheckCircleFilled className="text-sm" />
-        </div>
-        <div>
-          <p className="text-xs font-bold text-emerald-800 dark:text-emerald-300 m-0">
-            Auto-Approved Onboarding
-          </p>
-          <p className="text-[11px] text-emerald-600 dark:text-emerald-400 m-0">
-            Driver will be set as <strong>Active</strong> with KYC{" "}
-            <strong>Verified</strong>. They can log in immediately after
-            installation.
-          </p>
-        </div>
-      </div>
-
-      {/* Personal Details */}
-      <SectionCard
-        icon={<UserOutlined className="text-xs" />}
-        title="Personal Details"
-        stepIndex={0}
-        gradientClass="from-blue-500 to-indigo-600"
-        shadowClass="shadow-blue-500/25"
-        onEdit={() => onEditStep(0)}
-      >
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          <InfoRow
-            label="Full Name"
-            value={`${personalDetails.first_name} ${personalDetails.last_name}`}
-          />
-          <InfoRow label="Phone" value={personalDetails.phone_number} />
-          <InfoRow label="Email" value={personalDetails.email} />
-          <InfoRow label="Date of Birth" value={personalDetails.date_of_birth} />
-          <InfoRow
-            label="Gender"
-            value={personalDetails.gender?.charAt(0).toUpperCase() + personalDetails.gender?.slice(1)}
-          />
-          <InfoRow
-            label="Language"
-            value={personalDetails.language?.toUpperCase() || "EN"}
-          />
-          {personalDetails.alternate_contact && (
-            <InfoRow
-              label="Alternate Contact"
-              value={personalDetails.alternate_contact}
-            />
-          )}
-        </div>
-      </SectionCard>
-
-      {/* Address */}
-      <SectionCard
-        icon={<EnvironmentOutlined className="text-xs" />}
-        title="Address"
-        stepIndex={1}
-        gradientClass="from-emerald-500 to-teal-600"
-        shadowClass="shadow-emerald-500/25"
-        onEdit={() => onEditStep(1)}
-      >
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          <InfoRow label="Street" value={address.street} />
-          <InfoRow label="City" value={address.city} />
-          <InfoRow label="State" value={address.state} />
-          <InfoRow label="Country" value={address.country} />
-          <InfoRow label="Pincode" value={address.pincode} />
-        </div>
-      </SectionCard>
-
-      {/* Documents */}
-      <SectionCard
-        icon={<FileTextOutlined className="text-xs" />}
-        title="Documents"
-        stepIndex={2}
-        gradientClass="from-amber-500 to-orange-600"
-        shadowClass="shadow-amber-500/25"
-        onEdit={() => onEditStep(2)}
-      >
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-          {DOCUMENT_CONFIGS.map((config) => {
-            const doc = documents.find(
-              (d) => d.document_type === config.type,
-            );
-            const isUploaded = doc?.hasFrontBack
-              ? doc.frontUrl && doc.backUrl
-              : doc?.frontUrl || doc?.document_url;
-
-            return (
-              <div
-                key={config.type}
-                className={`flex items-center gap-3 p-3 rounded-xl border ${
-                  isUploaded
-                    ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-900/20"
-                    : config.optional
-                      ? "border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30"
-                      : "border-rose-200 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-900/20"
-                }`}
-              >
-                <span className="text-lg">{config.icon}</span>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-slate-800 dark:text-white m-0 truncate">
-                    {config.label}
-                  </p>
-                  {doc?.document_number && (
-                    <p className="text-[10px] text-slate-400 m-0 truncate">
-                      {doc.document_number}
-                    </p>
-                  )}
-                </div>
-                {isUploaded ? (
-                  <CheckCircleFilled className="text-emerald-500 text-base flex-shrink-0" />
-                ) : config.optional ? (
-                  <span className="text-[9px] font-bold text-slate-400 uppercase">
-                    Skip
-                  </span>
-                ) : (
-                  <CloseCircleFilled className="text-rose-400 text-base flex-shrink-0" />
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {!hasAllRequiredDocs() && (
-          <div className="mt-4 p-3 rounded-lg bg-rose-50 dark:bg-rose-900/20 border border-rose-200 dark:border-rose-800">
-            <p className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold m-0">
-              ⚠ Some required documents are missing. Please go back and upload
-              them.
-            </p>
+      {missing.length > 0 && (
+        <div role="alert" className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 dark:border-rose-500/25 dark:bg-rose-500/10 px-3.5 py-3">
+          <AlertTriangle size={18} className="text-rose-600 dark:text-rose-400 shrink-0 mt-px" />
+          <div className="text-[12.5px] text-rose-800 dark:text-rose-300">
+            Missing: {missing.map((m) => m.config.label).join(", ")}.{" "}
+            <button type="button" onClick={() => onEditStep(2)} className="p-0 border-0 bg-transparent underline cursor-pointer text-inherit font-medium">
+              Upload now
+            </button>
           </div>
-        )}
-      </SectionCard>
+        </div>
+      )}
+
+      <Section title="Personal details" onEdit={() => onEditStep(0)}>
+        <dl className="m-0 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+          <Row label="Full name" value={[p.first_name, p.last_name].filter(Boolean).join(" ")} />
+          <Row label="Mobile" value={p.phone_number && `+91 ${p.phone_number}`} mono />
+          <Row label="Alternate" value={p.alternate_contact && `+91 ${p.alternate_contact}`} mono />
+          <Row label="Email" value={p.email} />
+          <Row label="Date of birth" value={p.date_of_birth && dayjs(p.date_of_birth).format("D MMM YYYY")} />
+          <Row label="Gender" value={p.gender && p.gender[0].toUpperCase() + p.gender.slice(1)} />
+          <Row label="App language" value={LANGUAGE_LABEL[p.language] || p.language} />
+        </dl>
+      </Section>
+
+      <Section title="Address" onEdit={() => onEditStep(1)}>
+        <dl className="m-0 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+          <Row label="Street" value={address.street} wide />
+          <Row label="City" value={address.city} />
+          <Row label="State" value={address.state} />
+          <Row label="PIN code" value={address.pincode} mono />
+          <Row label="Country" value={address.country} />
+        </dl>
+      </Section>
+
+      <Section title="Documents" onEdit={() => onEditStep(2)}>
+        <ul className="m-0 p-0 list-none divide-y divide-gray-100 dark:divide-gray-800">
+          {docState.map(({ config, doc, uploaded, thumbs }) => (
+            <li key={config.type} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+              <span className="shrink-0">
+                {uploaded ? (
+                  <CheckCircle2 size={16} className="text-emerald-500" aria-label="Uploaded" />
+                ) : config.optional ? (
+                  <MinusCircle size={16} className="text-gray-400" aria-label="Skipped" />
+                ) : (
+                  <XCircle size={16} className="text-rose-500" aria-label="Missing" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="m-0 text-[13px] font-medium text-gray-900 dark:text-gray-100">{config.label}</p>
+                <p className="m-0 text-[11.5px] text-gray-500 dark:text-gray-400 font-mono truncate">
+                  {doc?.document_number || (uploaded ? "" : config.optional ? "Skipped" : "Not uploaded")}
+                </p>
+              </div>
+              <div className="flex gap-1.5 shrink-0">
+                {thumbs.map((src, i) => (
+                  <img key={i} src={src} alt={`${config.label} ${i === 0 ? "front" : "back"}`} className="w-12 h-9 rounded object-cover border border-gray-200 dark:border-gray-700" />
+                ))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Section>
     </div>
   );
 };

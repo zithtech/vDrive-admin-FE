@@ -2,12 +2,19 @@ import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import type { PayloadAction } from "@reduxjs/toolkit";
 import axiosIns from "../../api/axios";
 import type { Login } from "../../login/Login";
+import { asApiError } from "../../utils/apiError";
 
 export interface ModulePermissions {
   create: boolean;
   read: boolean;
   update: boolean;
   delete: boolean;
+  /** Extra action, e.g. pricing.manage = activate or roll back live pricing. */
+  manage?: boolean;
+  /** finance.configure = enforcement mode, minimum balance, cancellation policy. */
+  configure?: boolean;
+  /** revenue.export = download revenue lists and statements. */
+  export?: boolean;
 }
 
 export interface PermissionMap {
@@ -70,7 +77,8 @@ export const loginAsync = createAsyncThunk(
       await dispatch(fetchCurrentUser());
 
       return { accessToken: token };
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || error.message || "Login failed");
     }
   },
@@ -82,7 +90,8 @@ export const fetchCurrentUser = createAsyncThunk(
     try {
       const response = await axiosIns.get("/api/auth/me");
       return response.data.data as CurrentUser;
-    } catch (error: any) {
+    } catch (caught) {
+      const error = asApiError(caught);
       return rejectWithValue(error.response?.data?.message || "Failed to fetch user profile");
     }
   },
@@ -98,7 +107,8 @@ export const logoutAsync = createAsyncThunk("auth/logout", async (_, { rejectWit
     }
 
     throw new Error("Logout failed");
-  } catch (error: any) {
+  } catch (caught) {
+    const error = asApiError(caught);
     localStorage.removeItem("accessToken");
     return rejectWithValue(error.response?.data?.message || error.message || "Logout failed");
   }

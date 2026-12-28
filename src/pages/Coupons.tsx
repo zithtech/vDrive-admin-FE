@@ -1,840 +1,532 @@
-import React, { useEffect, useState } from "react";
-import { Button, Modal, notification, Pagination } from "antd";
-import {
-  PlusOutlined,
-  ExclamationCircleOutlined,
-  SearchOutlined,
-  TagOutlined,
-  GiftOutlined,
-  FileTextOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  UserOutlined,
-  CarOutlined,
-} from "@ant-design/icons";
-import { IoMdRefresh } from "react-icons/io";
-import { Gift } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { App as AntdApp, Button, Pagination, Switch, Table, Tooltip } from "antd";
+import type { ColumnsType } from "antd/es/table";
+import { AlertTriangle, ArrowUpRight, CalendarClock, Clock, Copy, Mail, Pencil, Plus, RefreshCw, ShieldAlert, Ticket, TicketPercent, Trash2, X } from "lucide-react";
 import dayjs from "dayjs";
+import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
-import {
-  fetchCoupons,
-  addCoupon,
-  updateCoupon,
-  updateCouponStatus,
-  deleteCoupon,
-  type Coupon,
-} from "../store/slices/couponSlice";
-import {
-  fetchReferralConfigs,
-  addReferralConfig,
-  updateReferralConfig,
-  deleteReferralConfig,
-  fetchReferralLogs,
-  type ReferralConfig,
-  type ReferralConfigPayload,
-} from "../store/slices/referralSlice";
-import CouponTable from "../components/Coupons/CouponTable";
-import CouponFormDrawer from "../components/Coupons/CouponFormDrawer";
-import ReferralTable from "../components/Referrals/ReferralTable";
-import ReferralFormDrawer from "../components/Referrals/ReferralFormDrawer";
-import ReferralLogsTable from "../components/Referrals/ReferralLogsTable";
-import PromoDrawer from "../components/Promos/PromoDrawer";
-import axios from "../api/axios";
-import { fetchPromos, updatePromoStatus, addPromo, updatePromo } from "../store/slices/promoSlice";
+import { COUPON_LIST_PARAMS, deleteCoupon, fetchCoupons, updateCouponStatus, type Coupon } from "../store/slices/couponSlice";
+import { fetchReferralConfigs, fetchReferralLogs, type ReferralConfig } from "../store/slices/referralSlice";
 import { useHasPermission } from "../hooks/usePermission";
+import { messageApi } from "../utilities/antdStaticHolder";
+import { Badge, EmptyState, PageHeader, SearchInput, SegmentedTabs, StatCard } from "../components/ui";
+import CouponFormDrawer from "../components/Coupons/CouponFormDrawer";
+import NotifyModal from "../components/Coupons/NotifyModal";
+import { NOTIFY_META, STATE_META, couponState, discountLabel, eligibilityOf, endingSoon, inr, num, validityLabel, type CouponState } from "../components/Coupons/couponUtils";
+import ReferralFormDrawer from "../components/Referrals/ReferralFormDrawer";
+import ReferralRulesPanel from "../components/Referrals/ReferralRulesPanel";
+import ReferralActivityPanel from "../components/Referrals/ReferralActivityPanel";
+import type { Audience } from "../components/Referrals/referralUtils";
 
-const { confirm } = Modal;
+type Section = "coupons" | "rules" | "activity";
+type View = "all" | CouponState | "ending";
 
+const VIEWS: { key: View; label: string }[] = [
+  { key: "all", label: "All" },
+  { key: "live", label: "Live" },
+  { key: "ending", label: "Ending this week" },
+  { key: "scheduled", label: "Scheduled" },
+  { key: "expired", label: "Expired" },
+  { key: "off", label: "Off" },
+];
+
+/** A coupon that looks on but that riders can't actually benefit from. */
+const brokenReason = (c: Coupon) => {
+  if (eligibilityOf(c) === "nobody") return "Limited to a rider group the rider app doesn't support — nobody can see it";
+  if (c.discount_type === "FREE_RIDE") return "The rider app gives ₹0 off for free-ride coupons";
+  return null;
+};
 
 const CouponsPage: React.FC = () => {
   const dispatch = useAppDispatch();
-  const { coupons, isLoading: couponsLoading } = useAppSelector((state) => state.coupon);
-  const { promos } = useAppSelector((state) => state.promo);
-  const { configs, logs, isLoading: referralsLoading } = useAppSelector((state) => state.referral);
-  const { role } = useAppSelector((state) => state.auth);
-  const isSuperAdmin = role === "super_admin";
+  const navigate = useNavigate();
+  const { modal } = AntdApp.useApp();
+  const { coupons, total, isLoading: couponsLoading, error: couponError } = useAppSelector((s) => s.coupon);
+  const { configs, logs, isLoading: referralsLoading } = useAppSelector((s) => s.referral);
 
-  const hasCouponsRead = useHasPermission("coupons", "read");
-  const hasPromosRead = useHasPermission("promos", "read");
-  const hasUserReferralsRead = useHasPermission("user_referrals", "read");
-  const hasDriverReferralsRead = useHasPermission("driver_referrals", "read");
+  const canReadCoupons = useHasPermission("coupons", "read");
+  const canCreateCoupon = useHasPermission("coupons", "create");
+  const canUpdateCoupon = useHasPermission("coupons", "update");
+  const canDeleteCoupon = useHasPermission("coupons", "delete");
+  const canReadUserReferrals = useHasPermission("user_referrals", "read");
+  const canReadDriverReferrals = useHasPermission("driver_referrals", "read");
+  // Every referral endpoint is gated on user_referrals, so the buttons follow it too.
+  const canCreateRule = useHasPermission("user_referrals", "create");
+  const canUpdateRule = useHasPermission("user_referrals", "update");
+  const canDeleteRule = useHasPermission("user_referrals", "delete");
+  const canReadPromos = useHasPermission("promos", "read");
+  const canReadRecharge = useHasPermission("recharge", "read");
+  const canReadReferrals = canReadUserReferrals || canReadDriverReferrals;
 
-  const [mainTab, setMainTab] = useState<"CUSTOMER" | "DRIVER">("CUSTOMER");
-  const [subTab, setSubTab] = useState<"COUPONS" | "REFERRALS" | "LOGS">("COUPONS");
-
-  const [couponDrawerVisible, setCouponDrawerVisible] = useState(false);
-  const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
-
-  const [promoDrawerVisible, setPromoDrawerVisible] = useState(false);
-  const [editingPromo, setEditingPromo] = useState<any>(null);
-
-  const [referralDrawerVisible, setReferralDrawerVisible] = useState(false);
-  const [editingReferral, setEditingReferral] = useState<ReferralConfig | null>(null);
-
-  const [globalSearch, setGlobalSearch] = useState("");
-  const [codeFilter, setCodeFilter] = useState("");
-
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [subTab, mainTab]);
-
-  // Dynamically switch active subtab if permissions are missing
-  useEffect(() => {
-    const canReadCoupons = isSuperAdmin || hasCouponsRead;
-    const canReadPromos = isSuperAdmin || hasPromosRead;
-    const canReadUserReferrals = isSuperAdmin || hasUserReferralsRead;
-    const canReadDriverReferrals = isSuperAdmin || hasDriverReferralsRead;
-
-    if (!canReadCoupons && !canReadPromos && (canReadUserReferrals || canReadDriverReferrals)) {
-      setSubTab("REFERRALS");
-    } else if (canReadCoupons || canReadPromos) {
-      setSubTab("COUPONS");
+  const sections = useMemo(() => {
+    const list: { key: Section; label: string; count?: number }[] = [];
+    if (canReadCoupons) list.push({ key: "coupons", label: "Rider coupons", count: coupons.length });
+    if (canReadReferrals) {
+      list.push({ key: "rules", label: "Referral rewards", count: configs.length });
+      list.push({ key: "activity", label: "Referral activity" });
     }
-  }, [isSuperAdmin, hasCouponsRead, hasPromosRead, hasUserReferralsRead, hasDriverReferralsRead]);
+    return list;
+  }, [canReadCoupons, canReadReferrals, coupons.length, configs.length]);
 
-  // Dynamically switch active main tab if permissions are missing
+  const [section, setSection] = useState<Section>("coupons");
+  const [logAudience, setLogAudience] = useState<Audience>("DRIVER");
+  const [view, setView] = useState<View>("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [couponDrawer, setCouponDrawer] = useState<{ open: boolean; coupon: Coupon | null }>({ open: false, coupon: null });
+  const [notifyFor, setNotifyFor] = useState<Coupon | null>(null);
+  const [ruleDrawer, setRuleDrawer] = useState<{ open: boolean; rule: ReferralConfig | null; audience: Audience }>({ open: false, rule: null, audience: "CUSTOMER" });
+
+  // Land on the first section this role can see.
   useEffect(() => {
-    const canReadCoupons = isSuperAdmin || hasCouponsRead;
-    const canReadPromos = isSuperAdmin || hasPromosRead;
-    const canReadUserReferrals = isSuperAdmin || hasUserReferralsRead;
-    const canReadDriverReferrals = isSuperAdmin || hasDriverReferralsRead;
-
-    if (subTab === "COUPONS") {
-      if (!canReadCoupons && canReadPromos) {
-        setMainTab("DRIVER");
-      } else if (canReadCoupons) {
-        setMainTab("CUSTOMER");
-      }
-    } else {
-      if (!canReadUserReferrals && canReadDriverReferrals) {
-        setMainTab("DRIVER");
-      } else if (canReadUserReferrals) {
-        setMainTab("CUSTOMER");
-      }
-    }
-  }, [
-    subTab,
-    isSuperAdmin,
-    hasCouponsRead,
-    hasPromosRead,
-    hasUserReferralsRead,
-    hasDriverReferralsRead,
-  ]);
-
-  // Conditional data fetching
-  useEffect(() => {
-    if (isSuperAdmin || hasCouponsRead) dispatch(fetchCoupons());
-    if (isSuperAdmin || hasPromosRead) dispatch(fetchPromos());
-    if (isSuperAdmin || hasUserReferralsRead || hasDriverReferralsRead) dispatch(fetchReferralConfigs());
-  }, [dispatch, isSuperAdmin, hasCouponsRead, hasPromosRead, hasUserReferralsRead, hasDriverReferralsRead]);
+    if (sections.length && !sections.some((s) => s.key === section)) setSection(sections[0].key);
+  }, [sections, section]);
 
   useEffect(() => {
-    if (subTab === "LOGS") dispatch(fetchReferralLogs(mainTab));
-  }, [dispatch, subTab, mainTab]);
+    if (canReadCoupons) dispatch(fetchCoupons(COUPON_LIST_PARAMS));
+  }, [dispatch, canReadCoupons]);
 
-  const currentModule =
-    subTab === "COUPONS"
-      ? mainTab === "CUSTOMER" ? "coupons" : "promos"
-      : // Referral management (both customer & driver) hits one BE endpoint gated by
-        // `user_referrals`, so gate the buttons on it too to match enforcement.
-        "user_referrals";
+  useEffect(() => {
+    if (canReadReferrals) dispatch(fetchReferralConfigs());
+  }, [dispatch, canReadReferrals]);
 
-  const canCreate = useHasPermission(currentModule, "create");
-  const canUpdate = useHasPermission(currentModule, "update");
-  const canDelete = useHasPermission(currentModule, "delete");
+  useEffect(() => {
+    if (section === "activity" && canReadReferrals) dispatch(fetchReferralLogs(logAudience));
+  }, [dispatch, section, logAudience, canReadReferrals]);
 
-  const hasCreateAccess = isSuperAdmin || canCreate;
-  const hasUpdateAccess = isSuperAdmin || canUpdate;
-  const hasDeleteAccess = isSuperAdmin || canDelete;
+  useEffect(() => setPage(1), [view, search]);
 
-  const handleCreateNew = () => {
-    if (subTab === "COUPONS") {
-      if (mainTab === "CUSTOMER") {
-        setEditingCoupon(null);
-        setCouponDrawerVisible(true);
-      } else {
-        setEditingPromo(null);
-        setPromoDrawerVisible(true);
-      }
-    } else {
-      setEditingReferral(null);
-      setReferralDrawerVisible(true);
+  const refresh = () => {
+    if (section === "coupons") dispatch(fetchCoupons(COUPON_LIST_PARAMS));
+    else if (section === "rules") dispatch(fetchReferralConfigs());
+    else dispatch(fetchReferralLogs(logAudience));
+  };
+
+  /* ---------------- coupons ---------------- */
+
+  const withState = useMemo(() => {
+    const now = dayjs();
+    return coupons.map((c) => ({ c, state: couponState(c, now) }));
+  }, [coupons]);
+
+  const counts = useMemo(() => {
+    const k: Record<View, number> = { all: coupons.length, live: 0, scheduled: 0, expired: 0, off: 0, ending: 0 };
+    withState.forEach(({ c, state }) => {
+      k[state] += 1;
+      if (endingSoon(c)) k.ending += 1;
+    });
+    return k;
+  }, [withState, coupons.length]);
+
+  const broken = useMemo(() => withState.filter(({ c, state }) => (state === "live" || state === "scheduled") && brokenReason(c)).length, [withState]);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return withState
+      .filter(({ c, state }) => {
+        if (view === "ending" ? !endingSoon(c) : view !== "all" && state !== view) return false;
+        return !q || c.code.toLowerCase().includes(q);
+      })
+      .map(({ c }) => c);
+  }, [withState, view, search]);
+  const paged = shown.slice((page - 1) * pageSize, page * pageSize);
+
+  const toggle = async (c: Coupon, next: boolean) => {
+    setBusyId(c.id);
+    try {
+      await dispatch(updateCouponStatus({ id: c.id, is_active: next })).unwrap();
+      messageApi.success(next ? `${c.code} turned on` : `${c.code} turned off — riders can no longer use it`);
+    } catch {
+      // the global API error toast explains what went wrong
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleRefresh = () => {
-    if (subTab === "COUPONS") {
-      if (mainTab === "CUSTOMER") dispatch(fetchCoupons());
-      else dispatch(fetchPromos());
-    } else if (subTab === "REFERRALS") {
-      dispatch(fetchReferralConfigs());
-    } else {
-      dispatch(fetchReferralLogs(mainTab));
-    }
-  };
-
-  // Coupon Handlers
-  const handleCouponEdit = (record: any) => {
-    if (mainTab === "CUSTOMER") {
-      setEditingCoupon(record);
-      setCouponDrawerVisible(true);
-    } else {
-      setEditingPromo(record);
-      setPromoDrawerVisible(true);
-    }
-  };
-
-  const handleCouponDelete = (id: string) => {
-    confirm({
-      title: mainTab === "CUSTOMER" ? "Delete Coupon?" : "Delete Promotion?",
-      icon: <ExclamationCircleOutlined />,
-      content: "This action cannot be undone.",
+  const remove = (c: Coupon) => {
+    modal.confirm({
+      title: `Delete ${c.code}?`,
+      content: "Riders can no longer use it and it can't be brought back. Turning it off keeps it for later.",
       okText: "Delete",
-      okType: "danger",
+      okButtonProps: { danger: true },
       onOk: async () => {
-        if (mainTab === "CUSTOMER") {
-          dispatch(deleteCoupon(id)).then((res: any) => {
-            if (!res.hasOwnProperty("error")) notification.success({ message: "Coupon deleted" });
-          });
-        } else {
-          try {
-            await axios.delete(`/api/promos/${id}`);
-            notification.success({ message: "Promo deleted" });
-            dispatch(fetchPromos());
-          } catch (err) {
-            notification.error({ message: "Failed to delete" });
-          }
+        try {
+          await dispatch(deleteCoupon(c.id)).unwrap();
+          messageApi.success(`${c.code} deleted`);
+        } catch {
+          // the global API error toast explains what went wrong
         }
       },
     });
   };
 
-  const handleCouponToggle = (id: string, is_active: boolean) => {
-    if (mainTab === "CUSTOMER") {
-      dispatch(updateCouponStatus({ id, is_active })).then((res: any) => {
-        if (!res.hasOwnProperty("error")) notification.success({ message: `Coupon ${is_active ? "activated" : "disabled"}` });
-      });
-    } else {
-      dispatch(updatePromoStatus({ id: Number(id), is_active })).then((res: any) => {
-        if (!res.hasOwnProperty("error")) notification.success({ message: `Promo ${is_active ? "activated" : "disabled"}` });
-      });
-    }
-  };
+  const copy = (code: string) => navigator.clipboard?.writeText(code).then(() => messageApi.success(`${code} copied`));
 
-  const handleCouponSubmit = (values: any) => {
-    if (mainTab === "CUSTOMER") {
-      if (editingCoupon) {
-        dispatch(updateCoupon({ id: editingCoupon.id, couponData: values })).then((res: any) => {
-          if (!res.hasOwnProperty("error")) { notification.success({ message: "Updated" }); setCouponDrawerVisible(false); }
-        });
-      } else {
-        dispatch(addCoupon(values)).then((res: any) => {
-          if (!res.hasOwnProperty("error")) { notification.success({ message: "Created" }); setCouponDrawerVisible(false); }
-        });
-      }
-    } else {
-      if (editingCoupon) {
-        dispatch(updatePromo({ id: Number(editingCoupon.id), promoData: values })).then((res: any) => {
-          if (!res.hasOwnProperty("error")) { notification.success({ message: "Promo Updated" }); setCouponDrawerVisible(false); }
-        });
-      } else {
-        dispatch(addPromo(values)).then((res: any) => {
-          if (!res.hasOwnProperty("error")) { notification.success({ message: "Promo Created" }); setCouponDrawerVisible(false); }
-        });
-      }
-    }
-  };
-
-  // Referral Handlers
-  const handleReferralEdit = (record: ReferralConfig) => {
-    setEditingReferral(record);
-    setReferralDrawerVisible(true);
-  };
-
-  const handleReferralDelete = (id: string) => {
-    confirm({
-      title: "Delete Referral Rule?",
-      onOk() {
-        dispatch(deleteReferralConfig(id)).then((res: any) => {
-          if (!res.hasOwnProperty("error")) notification.success({ message: "Deleted" });
-        });
-      },
-    });
-  };
-
-  const handleReferralToggle = (id: string, is_active: boolean) => {
-    dispatch(updateReferralConfig({ id, data: { is_active } })).then((res: any) => {
-      if (!res.hasOwnProperty("error")) notification.success({ message: `Rule ${is_active ? "activated" : "disabled"}` });
-    });
-  };
-
-  const handleReferralSubmit = (values: ReferralConfigPayload) => {
-    if (editingReferral) {
-      dispatch(updateReferralConfig({ id: editingReferral.id, data: values })).then((res: any) => {
-        if (!res.hasOwnProperty("error")) { notification.success({ message: "Updated" }); setReferralDrawerVisible(false); }
-      });
-    } else {
-      dispatch(addReferralConfig(values)).then((res: any) => {
-        if (!res.hasOwnProperty("error")) { notification.success({ message: "Created" }); setReferralDrawerVisible(false); }
-      });
-    }
-  };
-
-  const filteredCoupons = mainTab === "CUSTOMER" ? coupons : (promos as any);
-  const filteredReferrals = configs.filter((r) => r.user_type === mainTab);
-
-  const applyGlobalSearch = (data: any[], keyField: string) => {
-    if (!globalSearch) return data;
-    const lowerSearch = globalSearch.toLowerCase();
-    return data.filter((item) => {
-      if (item[keyField] && item[keyField].toLowerCase().includes(lowerSearch)) return true;
-      if (item.code && item.code.toLowerCase().includes(lowerSearch)) return true;
-      return false;
-    });
-  };
-
-  const applyCodeFilter = (data: any[]) => {
-    if (!codeFilter) return data;
-    const lowerSearch = codeFilter.toLowerCase();
-    return data.filter((item) => {
-      if (item.code && item.code.toLowerCase().includes(lowerSearch)) return true;
-      return false;
-    });
-  };
-
-  const currentDataCoupons = Array.isArray(filteredCoupons) ? applyCodeFilter(applyGlobalSearch(filteredCoupons, "code")) : [];
-  const currentDataReferrals = Array.isArray(filteredReferrals) ? applyGlobalSearch(filteredReferrals, "rule_name") : [];
-  const currentDataLogs = Array.isArray(logs) ? applyGlobalSearch(logs, "referrer_name") : [];
-
-  const currentCount = subTab === "COUPONS" ? currentDataCoupons.length : subTab === "REFERRALS" ? currentDataReferrals.length : currentDataLogs.length;
-  const isLoading = couponsLoading || referralsLoading;
-
-  // Stats Logic mapping 4 cards like Notifications
-  const stats = React.useMemo(() => {
-    let list: any[] = [];
-    if (subTab === "COUPONS") list = currentDataCoupons;
-    else if (subTab === "REFERRALS") list = currentDataReferrals;
-    else list = currentDataLogs;
-
-    if (subTab === "COUPONS") {
-      return [
-        {
-          title: mainTab === "CUSTOMER" ? "Total Coupons" : "Total Promos",
-          value: list.length,
-          label: "records",
-          icon: <GiftOutlined />,
-          iconColor: "text-blue-500 dark:text-blue-400",
-          iconBg: "bg-blue-50 dark:bg-blue-500/10",
-          sparklineColor: "blue",
-        },
-        {
-          title: "Active",
-          value: list.filter((n: any) => n.is_active && !dayjs().isAfter(dayjs(n.valid_until || n.expiry_date))).length,
-          label: "available",
-          icon: <CheckCircleOutlined />,
-          iconColor: "text-emerald-500 dark:text-emerald-400",
-          iconBg: "bg-emerald-50 dark:bg-emerald-500/10",
-          sparklineColor: "green",
-        },
-        {
-          title: "Disabled",
-          value: list.filter((n: any) => !n.is_active).length,
-          label: "inactive",
-          icon: <ExclamationCircleOutlined />,
-          iconColor: "text-amber-500 dark:text-blue-400",
-          iconBg: "bg-amber-50 dark:bg-blue-500/10",
-          sparklineColor: "orange",
-        },
-        {
-          title: "Expired",
-          value: list.filter((n: any) => dayjs().isAfter(dayjs(n.valid_until || n.expiry_date))).length,
-          label: "outdated",
-          icon: <ClockCircleOutlined />,
-          iconColor: "text-rose-500 dark:text-rose-400",
-          iconBg: "bg-rose-50 dark:bg-rose-500/10",
-          sparklineColor: "red",
-        },
-      ];
-    } else if (subTab === "REFERRALS") {
-      return [
-        {
-          title: "Total Rules",
-          value: list.length,
-          label: "records",
-          icon: <GiftOutlined />,
-          iconColor: "text-blue-500 dark:text-blue-400",
-          iconBg: "bg-blue-50 dark:bg-blue-500/10",
-          sparklineColor: "blue",
-        },
-        {
-          title: "Active Rules",
-          value: list.filter((n: any) => n.is_active).length,
-          label: "running",
-          icon: <CheckCircleOutlined />,
-          iconColor: "text-emerald-500 dark:text-emerald-400",
-          iconBg: "bg-emerald-50 dark:bg-emerald-500/10",
-          sparklineColor: "green",
-        },
-        {
-          title: "Disabled Rules",
-          value: list.filter((n: any) => !n.is_active).length,
-          label: "inactive",
-          icon: <ExclamationCircleOutlined />,
-          iconColor: "text-amber-500 dark:text-blue-400",
-          iconBg: "bg-amber-50 dark:bg-blue-500/10",
-          sparklineColor: "orange",
-        },
-      ];
-    } else {
-      return [
-        {
-          title: "Total Logs",
-          value: list.length,
-          label: "records",
-          icon: <FileTextOutlined />,
-          iconColor: "text-blue-500 dark:text-blue-400",
-          iconBg: "bg-blue-50 dark:bg-blue-500/10",
-          sparklineColor: "blue",
-        }
-      ];
-    }
-  }, [subTab, mainTab, currentDataCoupons, currentDataReferrals, currentDataLogs]);
-
-  return (
-    <>
-      <div className="flex flex-col h-full w-full overflow-hidden bg-white dark:bg-slate-900">
-        {/* Top Navbar */}
-        <div className="bg-white dark:bg-slate-800 h-12 px-6 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-4 z-0 flex-shrink-0 w-full">
-          {/* Title & Description */}
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
-              <Gift size={16} strokeWidth={2.5} />
+  const columns: ColumnsType<Coupon> = [
+    {
+      title: "Code",
+      key: "code",
+      width: 240,
+      render: (_, c) => {
+        const why = brokenReason(c);
+        return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <span className="truncate font-mono text-[13px] font-semibold tracking-wide text-gray-900 dark:text-white">{c.code}</span>
+              <Tooltip title="Copy code">
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label={`Copy ${c.code}`}
+                  icon={<Copy size={12} />}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    copy(c.code);
+                  }}
+                />
+              </Tooltip>
             </div>
-            <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100 !m-0 !mb-1 leading-none">Rewards</h1>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600"></div>
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400 m-0">Coupons & Promos</p>
-          </div>
-
-          <div className="relative flex-1 max-w-xl mx-auto flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all h-9">
-            <SearchOutlined className="absolute left-3 text-slate-400 text-[16px]" />
-            <input
-              type="text"
-              placeholder="Search promos or rules..."
-              className="w-full pl-10 pr-4 py-1.5 bg-transparent text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none placeholder-slate-400"
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-            />
-            <div className="absolute right-3">
-              <span className="text-[11px] font-bold text-slate-400 border border-slate-200 dark:border-slate-600 rounded-[4px] px-1.5 py-[1px] bg-slate-50/50 dark:bg-slate-800 tracking-wide">
-                ⌘K
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4 flex-shrink-0">
-            <div className="flex items-center gap-2 bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-100 dark:border-emerald-500/20">
-              <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
-              <span className="text-[11px] font-black tracking-widest uppercase">
-                {currentCount} RESULTS
-              </span>
-            </div>
-
-            <button
-              onClick={handleRefresh}
-              className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-all shrink-0"
-            >
-              <IoMdRefresh className={`text-lg ${isLoading ? 'animate-spin' : ''}`} />
-            </button>
-
-            {hasCreateAccess && subTab !== "LOGS" && (
-              <Button
-                type="primary"
-                icon={<PlusOutlined className="text-lg" />}
-                onClick={handleCreateNew}
-                className="px-4 h-10 rounded-lg font-bold text-xs uppercase tracking-wider border-none !bg-blue-600 hover:!bg-blue-700 text-white shadow-sm flex items-center justify-center gap-1.5 hover:scale-[1.01] transition-all"
-              >
-                {subTab === "COUPONS"
-                  ? mainTab === "CUSTOMER"
-                    ? "Create Coupon"
-                    : "Create Offer"
-                  : "Create Rule"}
-              </Button>
+            {why ? (
+              <p className="flex items-center gap-1 truncate text-[11px] text-amber-700 dark:text-amber-300">
+                <AlertTriangle size={11} className="shrink-0" />
+                <span className="truncate">{why}</span>
+              </p>
+            ) : (
+              eligibilityOf(c) === "one" && <p className="text-[11px] text-gray-500 dark:text-gray-400">For one rider only</p>
             )}
           </div>
+        );
+      },
+    },
+    {
+      title: "Discount",
+      key: "discount",
+      width: 180,
+      render: (_, c) => (
+        <div>
+          <p className={`text-[13px] font-semibold ${c.discount_type === "FREE_RIDE" ? "text-gray-500" : "text-emerald-600 dark:text-emerald-400"}`}>{discountLabel(c)}</p>
+          <p className="text-[11px] text-gray-500 dark:text-gray-400">{num(c.min_ride_amount) > 0 ? `Rides of ${inr(c.min_ride_amount)}+` : "Any fare"}</p>
         </div>
-
-        {/* Bottom Content Area */}
-        <div className="flex flex-1 min-h-0 overflow-hidden">
-          {/* ─── Left Sidebar Panel ─────────────────────────────────────── */}
-          <div className="w-[220px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col flex-shrink-0 overflow-y-auto custom-scrollbar">
-            {/* Sidenav views section */}
-            <div className="flex flex-col gap-2 px-4 pt-6 pb-6">
-              <span className="text-[9px] text-slate-400 dark:text-slate-500 font-bold tracking-wider uppercase px-2 mb-0.5">
-                Views
-              </span>
-
-              {(isSuperAdmin || hasCouponsRead || hasPromosRead) && (
-                <div className="flex flex-col gap-1">
-                  <div
-                    onClick={() => setSubTab("COUPONS")}
-                    className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${subTab === "COUPONS"
-                      ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 text-xs">
-                      <TagOutlined className="text-xs" />
-                      <span>Coupons</span>
-                    </div>
-                    {subTab === "COUPONS" && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300">
-                        {currentDataCoupons.length}
-                      </span>
-                    )}
-                  </div>
-
-                  {subTab === "COUPONS" && (
-                    <div className="flex flex-col gap-1 pl-4 mt-0.5">
-                      <div
-                        onClick={() => setMainTab("CUSTOMER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "CUSTOMER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <UserOutlined className="text-xs" />
-                          <span>Customers Only</span>
-                        </div>
-                      </div>
-                      <div
-                        onClick={() => setMainTab("DRIVER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "DRIVER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <CarOutlined className="text-xs" />
-                          <span>Drivers Only</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {(isSuperAdmin || hasUserReferralsRead || hasDriverReferralsRead) && (
-                <div className="flex flex-col gap-1">
-                  <div
-                    onClick={() => setSubTab("REFERRALS")}
-                    className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${subTab === "REFERRALS"
-                      ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 text-xs">
-                      <GiftOutlined className="text-xs" />
-                      <span>Referral Rules</span>
-                    </div>
-                    {subTab === "REFERRALS" && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300">
-                        {currentDataReferrals.length}
-                      </span>
-                    )}
-                  </div>
-
-                  {subTab === "REFERRALS" && (
-                    <div className="flex flex-col gap-1 pl-4 mt-0.5">
-                      <div
-                        onClick={() => setMainTab("CUSTOMER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "CUSTOMER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <UserOutlined className="text-xs" />
-                          <span>Customers Only</span>
-                        </div>
-                      </div>
-                      <div
-                        onClick={() => setMainTab("DRIVER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "DRIVER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <CarOutlined className="text-xs" />
-                          <span>Drivers Only</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {(isSuperAdmin || hasUserReferralsRead || hasDriverReferralsRead) && (
-                <div className="flex flex-col gap-1">
-                  <div
-                    onClick={() => setSubTab("LOGS")}
-                    className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${subTab === "LOGS"
-                      ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                      }`}
-                  >
-                    <div className="flex items-center gap-2 text-xs">
-                      <FileTextOutlined className="text-xs" />
-                      <span>Referral Logs</span>
-                    </div>
-                    {subTab === "LOGS" && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full font-bold bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300">
-                        {currentDataLogs.length}
-                      </span>
-                    )}
-                  </div>
-
-                  {subTab === "LOGS" && (
-                    <div className="flex flex-col gap-1 pl-4 mt-0.5">
-                      <div
-                        onClick={() => setMainTab("CUSTOMER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "CUSTOMER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <UserOutlined className="text-xs" />
-                          <span>Customers Only</span>
-                        </div>
-                      </div>
-                      <div
-                        onClick={() => setMainTab("DRIVER")}
-                        className={`flex items-center justify-between px-2.5 py-2 rounded-lg cursor-pointer transition-all ${mainTab === "DRIVER"
-                          ? "bg-blue-50/80 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold"
-                          : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-slate-200 font-medium"
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 text-xs">
-                          <CarOutlined className="text-xs" />
-                          <span>Drivers Only</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+      ),
+    },
+    {
+      title: "Limits",
+      key: "limits",
+      width: 150,
+      render: (_, c) => (
+        <div className="text-[12px] text-gray-600 dark:text-gray-400">
+          <p>{num(c.per_user_limit) || 1}× per rider</p>
+          <p className="text-gray-400">{c.usage_limit ? `${num(c.usage_limit).toLocaleString("en-IN")} in total` : "No total limit"}</p>
+        </div>
+      ),
+    },
+    {
+      title: "Dates",
+      key: "dates",
+      width: 200,
+      render: (_, c) => <span className={`text-[12px] ${endingSoon(c) ? "font-medium text-amber-700 dark:text-amber-300" : "text-gray-600 dark:text-gray-400"}`}>{validityLabel(c)}</span>,
+    },
+    {
+      title: "Email",
+      key: "email",
+      width: 150,
+      render: (_, c) => {
+        const m = c.notify_status && c.notify_status !== "NONE" ? NOTIFY_META[c.notify_status] : null;
+        if (!m) return <span className="text-[12px] text-gray-400">Not sent</span>;
+        return (
+          <div>
+            <Badge tone={m.tone}>{m.label}</Badge>
+            {(num(c.notify_count) > 0 || c.notify_sent_at) && (
+              <p className="mt-0.5 text-[11px] text-gray-400">
+                {num(c.notify_count) > 0 ? `${num(c.notify_count).toLocaleString("en-IN")} riders` : ""}
+                {c.notify_sent_at ? `${num(c.notify_count) > 0 ? " · " : ""}${dayjs(c.notify_sent_at).format("D MMM")}` : ""}
+              </p>
+            )}
           </div>
+        );
+      },
+    },
+    {
+      title: "Status",
+      key: "status",
+      width: 110,
+      render: (_, c) => {
+        const s = STATE_META[couponState(c)];
+        return (
+          <Tooltip title={s.hint}>
+            <span>
+              <Badge tone={s.tone} dot>
+                {s.label}
+              </Badge>
+            </span>
+          </Tooltip>
+        );
+      },
+    },
+    {
+      title: "",
+      key: "actions",
+      width: 150,
+      render: (_, c) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Tooltip title={canUpdateCoupon ? (c.is_active ? "Turn off" : "Turn on") : "You can't change coupons"}>
+            <Switch size="small" checked={c.is_active} loading={busyId === c.id} disabled={!canUpdateCoupon} onChange={(v) => toggle(c, v)} aria-label={`${c.code} on`} />
+          </Tooltip>
+          {canUpdateCoupon && (
+            <Tooltip title="Email riders">
+              <Button type="text" size="small" aria-label={`Email riders about ${c.code}`} icon={<Mail size={14} />} onClick={() => setNotifyFor(c)} />
+            </Tooltip>
+          )}
+          <Tooltip title={canUpdateCoupon ? "Edit" : "View"}>
+            <Button type="text" size="small" aria-label={`Edit ${c.code}`} icon={<Pencil size={14} />} onClick={() => setCouponDrawer({ open: true, coupon: c })} />
+          </Tooltip>
+          {canDeleteCoupon && (
+            <Tooltip title="Delete">
+              <Button type="text" size="small" danger aria-label={`Delete ${c.code}`} icon={<Trash2 size={14} />} onClick={() => remove(c)} />
+            </Tooltip>
+          )}
+        </div>
+      ),
+    },
+  ];
 
-          {/* ─── Right Content Area ─────────────────────────────────────── */}
-          <div className="flex-grow flex flex-col min-w-0 relative h-full">
-            <div className="flex-grow flex flex-col p-3 overflow-hidden gap-2 pb-20">
+  const hasFilters = view !== "all" || !!search.trim();
+  const resetFilters = () => {
+    setView("all");
+    setSearch("");
+  };
+  const firstLoad = couponsLoading && !coupons.length;
 
+  const activeRules = useMemo(() => {
+    const m: Partial<Record<Audience, ReferralConfig>> = {};
+    configs.forEach((c) => {
+      if (c.is_active && !m[c.user_type]) m[c.user_type] = c;
+    });
+    return m;
+  }, [configs]);
 
-              {/* Status Cards Grid Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 px-0">
-                {stats.map((card: any, idx: number) => (
-                  <div
-                    key={idx}
-                    className="bg-white dark:bg-slate-900 px-5 py-4 border border-slate-200 dark:border-slate-800 flex flex-col justify-between h-[110px] shadow-sm relative overflow-hidden"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-8 h-8 flex items-center justify-center text-base ${card.iconBg} ${card.iconColor} z-10 rounded-lg`}>
-                          {card.icon}
-                        </div>
-                        <p className="text-slate-600 dark:text-slate-400 text-[13px] font-bold m-0 uppercase tracking-widest z-10">
-                          {card.title}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-end justify-between mt-2 z-10">
-                      <div className="flex flex-col">
-                        <div className="flex items-baseline gap-1.5">
-                          <h3 className="text-2xl font-bold text-slate-800 dark:text-white m-0 leading-none">
-                            {card.value}
-                          </h3>
-                          <span className="text-[10px] text-slate-400 font-semibold mb-0.5 tracking-wider uppercase">
-                            {card.label}
-                          </span>
-                        </div>
-                      </div>
-                      {/* Background Icon */}
-                      <div className={`absolute -bottom-4 -right-4 text-[100px] opacity-[0.04] pointer-events-none ${card.iconColor}`}>
-                        {card.icon}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+  const loading = section === "coupons" ? couponsLoading : referralsLoading;
 
-              {/* Horizontal Filters Toolbar */}
-              {subTab === "COUPONS" && (
-                <div className="flex items-center gap-4 py-1 border-y border-slate-100 dark:border-slate-800/80 mb-2 mt-2 bg-slate-50/50 dark:bg-[#0f172a] px-4 rounded-none">
-                  <div className="flex items-center gap-3">
-                    <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                      Code:
-                    </span>
-                    <input
-                      type="text"
-                      placeholder="Filter by Promo Code"
-                      value={codeFilter}
-                      onChange={(e) => setCodeFilter(e.target.value)}
-                      className="w-48 text-xs px-3 py-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-200 shadow-sm"
-                    />
-                  </div>
-                </div>
-              )}
+  if (!sections.length) {
+    return (
+      <div className="vd-page">
+        <PageHeader title="Coupons & referrals" description="Rider discount codes and invite rewards" icon={<TicketPercent size={20} />} />
+        <div className="px-6">
+          <EmptyState icon={<ShieldAlert size={20} />} title="No access" description="Your role can't see coupons or referral rules." />
+        </div>
+      </div>
+    );
+  }
 
-              {/* Table Container */}
-              <div className="flex-grow min-h-0 bg-white dark:bg-slate-800 rounded-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
-                <div className="h-full overflow-hidden flex flex-col">
-                  {subTab === "COUPONS" ? (
-                    <CouponTable
-                      data={currentDataCoupons}
-                      loading={couponsLoading}
-                      onEdit={handleCouponEdit}
-                      onDelete={handleCouponDelete}
-                      onToggleStatus={handleCouponToggle}
-                      onRefresh={handleRefresh}
-                      canUpdate={hasUpdateAccess}
-                      canDelete={hasDeleteAccess}
-                      currentPage={currentPage}
-                      pageSize={pageSize}
-                      onPageChange={(page, size) => { setCurrentPage(page); setPageSize(size); }}
-                    />
-                  ) : subTab === "REFERRALS" ? (
-                    <ReferralTable
-                      data={currentDataReferrals}
-                      loading={referralsLoading}
-                      onEdit={handleReferralEdit}
-                      onDelete={handleReferralDelete}
-                      onToggleStatus={handleReferralToggle}
-                      canUpdate={hasUpdateAccess}
-                      canDelete={hasDeleteAccess}
-                      currentPage={currentPage}
-                      pageSize={pageSize}
-                      onPageChange={(page, size) => { setCurrentPage(page); setPageSize(size); }}
-                    />
-                  ) : (
-                    <ReferralLogsTable
-                      data={currentDataLogs}
-                      loading={referralsLoading}
-                      type={mainTab}
-                      currentPage={currentPage}
-                      pageSize={pageSize}
-                      onPageChange={(page, size) => { setCurrentPage(page); setPageSize(size); }}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
+  return (
+    <div className="vd-page">
+      <PageHeader
+        title="Coupons & referrals"
+        description="Rider discount codes and invite rewards"
+        icon={<TicketPercent size={20} />}
+        actions={
+          <>
+            {canReadPromos && canReadRecharge && (
+              <Tooltip title="Driver codes give extra ride value on recharge and live with the ride wallet">
+                <Button type="text" icon={<ArrowUpRight size={14} />} iconPosition="end" onClick={() => navigate("/recharge-plans/offers")}>
+                  Driver offers
+                </Button>
+              </Tooltip>
+            )}
+            <Tooltip title="Refresh">
+              <Button aria-label="Refresh" icon={<RefreshCw size={15} className={loading ? "animate-spin" : ""} />} onClick={refresh} />
+            </Tooltip>
+            {section === "coupons" && canCreateCoupon && (
+              <Button type="primary" icon={<Plus size={15} />} onClick={() => setCouponDrawer({ open: true, coupon: null })}>
+                New coupon
+              </Button>
+            )}
+            {section === "rules" && canCreateRule && (
+              <Button type="primary" icon={<Plus size={15} />} onClick={() => setRuleDrawer({ open: true, rule: null, audience: "CUSTOMER" })}>
+                New rule
+              </Button>
+            )}
+          </>
+        }
+      />
 
-            {/* Sticky Bottom Pagination Bar */}
-            <div className="absolute bottom-0 left-0 right-0 h-14 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800/80 px-6 flex items-center justify-between z-10 shadow-[0_-2px_10px_rgba(0,0,0,0.02)]">
-              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">
-                Showing {currentCount > 0 ? (currentPage - 1) * pageSize + 1 : 0}–
-                {Math.min(currentPage * pageSize, currentCount)} of {currentCount} records
-              </span>
-              <Pagination
-                current={currentPage}
-                pageSize={pageSize}
-                total={currentCount}
-                onChange={(page, size) => {
-                  setCurrentPage(page);
-                  setPageSize(size);
-                }}
-                showSizeChanger
-                pageSizeOptions={["5", "10", "15", "20", "50"]}
-                size="small"
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-5 md:px-6">
+        {sections.length > 1 && (
+          <div className="shrink-0">
+            <SegmentedTabs items={sections} value={section} onChange={setSection} />
+          </div>
+        )}
+
+        {section === "coupons" && (
+          <>
+            <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
+              <StatCard label="Live now" value={counts.live} icon={<Ticket size={18} />} tone={counts.live ? "green" : "gray"} hint="Riders can use these" loading={firstLoad} />
+              <StatCard
+                label="Ending this week"
+                value={counts.ending}
+                icon={<CalendarClock size={18} />}
+                tone={counts.ending ? "amber" : "gray"}
+                hint={counts.ending ? "Extend or let them end" : "Nothing ending soon"}
+                loading={firstLoad}
+              />
+              <StatCard label="Scheduled" value={counts.scheduled} icon={<Clock size={18} />} tone={counts.scheduled ? "sky" : "gray"} hint="Start later" loading={firstLoad} />
+              <StatCard
+                label="Not working"
+                value={broken}
+                icon={<AlertTriangle size={18} />}
+                tone={broken ? "amber" : "gray"}
+                hint={broken ? "On, but riders get nothing" : "Every live coupon works"}
+                loading={firstLoad}
               />
             </div>
-          </div>
-        </div>
 
-        <CouponFormDrawer
-          visible={couponDrawerVisible}
-          onClose={() => setCouponDrawerVisible(false)}
-          onSubmit={handleCouponSubmit}
-          initialValues={editingCoupon}
-          defaultTarget={mainTab}
-          loading={couponsLoading}
-        />
+            <section className="vd-card flex min-h-[420px] flex-1 flex-col overflow-hidden">
+              <div className="no-scrollbar flex gap-1 overflow-x-auto border-b border-gray-100 px-3 pt-3 dark:border-gray-800" role="tablist" aria-label="Coupon status">
+                {VIEWS.map((v) => {
+                  const on = view === v.key;
+                  const attention = v.key === "ending" && counts.ending > 0;
+                  return (
+                    <button
+                      key={v.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={on}
+                      onClick={() => setView(v.key)}
+                      className={`relative inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 bg-transparent px-3 text-[13px] transition-colors ${
+                        on ? "font-semibold text-brand-700 dark:text-brand-300" : "text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200"
+                      }`}
+                    >
+                      {v.label}
+                      <span
+                        className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                          attention
+                            ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                            : on
+                              ? "bg-brand-50 text-brand-700 dark:bg-brand-400/15 dark:text-brand-200"
+                              : "bg-gray-100 text-gray-500 dark:bg-white/5 dark:text-gray-400"
+                        }`}
+                      >
+                        {counts[v.key]}
+                      </span>
+                      {on && <span className="absolute -bottom-px left-2 right-2 h-[2px] rounded-full bg-brand-600 dark:bg-brand-400" />}
+                    </button>
+                  );
+                })}
+              </div>
 
-        <ReferralFormDrawer
-          visible={referralDrawerVisible}
-          onClose={() => setReferralDrawerVisible(false)}
-          onSubmit={handleReferralSubmit}
-          initialValues={editingReferral}
-          defaultTarget={mainTab}
-          loading={referralsLoading}
-        />
+              <div className="vd-toolbar flex flex-wrap items-center gap-2.5 border-b border-gray-100 px-4 py-3 dark:border-gray-800">
+                <SearchInput value={search} onChange={setSearch} placeholder="Search code…" className="w-full sm:w-[300px]" />
+                {hasFilters && (
+                  <Button type="text" icon={<X size={14} />} onClick={resetFilters}>
+                    Reset
+                  </Button>
+                )}
+                {total > coupons.length && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-amber-700 dark:text-amber-300">
+                    <AlertTriangle size={13} /> Showing the newest {coupons.length} of {total} coupons
+                  </span>
+                )}
+              </div>
 
-        <PromoDrawer
-          visible={promoDrawerVisible}
-          onClose={() => setPromoDrawerVisible(false)}
-          promo={editingPromo}
-          onSuccess={() => dispatch(fetchPromos())}
-        />
+              <div className="min-h-0 flex-1">
+                <Table
+                  columns={columns}
+                  dataSource={paged}
+                  rowKey="id"
+                  loading={couponsLoading}
+                  pagination={false}
+                  tableLayout="fixed"
+                  className="vd-table"
+                  scroll={{ x: 1180, y: "calc(100vh - 520px)" }}
+                  onRow={(c) => ({
+                    onClick: () => setCouponDrawer({ open: true, coupon: c }),
+                    onKeyDown: (e) => {
+                      if (e.key === "Enter") setCouponDrawer({ open: true, coupon: c });
+                    },
+                    tabIndex: 0,
+                    className: "cursor-pointer",
+                  })}
+                  locale={{
+                    emptyText:
+                      couponError && !coupons.length ? (
+                        <EmptyState icon={<AlertTriangle size={20} />} title="Couldn't load coupons" description="The coupons service didn't respond." action={<Button onClick={refresh}>Try again</Button>} />
+                      ) : hasFilters ? (
+                        <EmptyState icon={<Ticket size={20} />} title="No coupons here" description="Try another tab or search." action={<Button onClick={resetFilters}>Show all</Button>} />
+                      ) : (
+                        <EmptyState
+                          icon={<TicketPercent size={20} />}
+                          title="No coupons yet"
+                          description="Create a code riders can enter for money off a ride."
+                          action={
+                            canCreateCoupon ? (
+                              <Button type="primary" icon={<Plus size={14} />} onClick={() => setCouponDrawer({ open: true, coupon: null })}>
+                                New coupon
+                              </Button>
+                            ) : undefined
+                          }
+                        />
+                      ),
+                  }}
+                />
+              </div>
 
-        <style>{`
-          .dark .ant-segmented {
-            background-color: transparent !important;
-          }
-          .dark .ant-segmented-item-selected {
-            background-color: #1e293b !important;
-          }
-          .dark .ant-segmented-item {
-            color: #94a3b8;
-          }
+              {shown.length > 0 && (
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-100 px-4 py-2.5 dark:border-gray-800">
+                  <span className="text-[12px] text-gray-500 dark:text-gray-400">
+                    {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, shown.length)} of {shown.length}
+                  </span>
+                  <Pagination
+                    current={page}
+                    pageSize={pageSize}
+                    total={shown.length}
+                    size="small"
+                    showSizeChanger
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    onChange={(p, ps) => {
+                      setPage(ps !== pageSize ? 1 : p);
+                      setPageSize(ps);
+                    }}
+                  />
+                </div>
+              )}
+            </section>
+          </>
+        )}
 
-          /* Sidebar input styling overrides */
-          .premium-select-sidebar.ant-select .ant-select-selector {
-            border-radius: 8px !important;
-            border-color: #cbd5e1 !important;
-            height: 34px !important;
-          }
-          .dark .premium-select-sidebar.ant-select .ant-select-selector {
-            border-color: #334155 !important;
-            background-color: #0f172a !important;
-            color: #f1f5f9 !important;
-          }
+        {section === "rules" && (
+          <ReferralRulesPanel
+            configs={configs}
+            loading={referralsLoading}
+            canCreate={canCreateRule}
+            canUpdate={canUpdateRule}
+            canDelete={canDeleteRule}
+            onEdit={(rule) => setRuleDrawer({ open: true, rule, audience: rule.user_type })}
+            onNew={(audience) => setRuleDrawer({ open: true, rule: null, audience })}
+          />
+        )}
 
-          /* Pagination sharp border-radius and style overrides */
-          .ant-pagination .ant-pagination-item,
-          .ant-pagination .ant-pagination-prev,
-          .ant-pagination .ant-pagination-next,
-          .ant-pagination .ant-pagination-options-size-changer .ant-select-selector {
-            border-radius: 0px !important;
-          }
-          .dark .ant-pagination-item a {
-            color: #cbd5e1 !important;
-          }
-          .dark .ant-pagination-item-active a {
-            color: #ffffff !important;
-          }
-          .dark .ant-pagination-prev .ant-pagination-item-link,
-          .dark .ant-pagination-next .ant-pagination-item-link {
-            color: #cbd5e1 !important;
-            background-color: #0f172a !important;
-            border-color: #334155 !important;
-          }
-          .dark .ant-pagination-item {
-            background-color: #0f172a !important;
-            border-color: #334155 !important;
-          }
-          .dark .ant-pagination-item-active {
-            background-color: #2563eb !important;
-            border-color: #2563eb !important;
-          }
-        `}</style>
+        {section === "activity" && <ReferralActivityPanel logs={logs} loading={referralsLoading} audience={logAudience} onAudience={setLogAudience} />}
       </div>
-    </>
+
+      <CouponFormDrawer
+        open={couponDrawer.open}
+        coupon={couponDrawer.coupon}
+        existingCodes={coupons.map((c) => c.code)}
+        canSave={couponDrawer.coupon ? canUpdateCoupon : canCreateCoupon}
+        onClose={() => setCouponDrawer({ open: false, coupon: null })}
+      />
+      <NotifyModal open={!!notifyFor} coupon={notifyFor} onClose={() => setNotifyFor(null)} onSent={() => dispatch(fetchCoupons(COUPON_LIST_PARAMS))} />
+      <ReferralFormDrawer
+        open={ruleDrawer.open}
+        rule={ruleDrawer.rule}
+        defaultAudience={ruleDrawer.audience}
+        activeRules={activeRules}
+        canSave={ruleDrawer.rule ? canUpdateRule : canCreateRule}
+        onClose={() => setRuleDrawer((d) => ({ ...d, open: false }))}
+      />
+    </div>
   );
 };
 
